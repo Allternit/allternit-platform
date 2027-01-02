@@ -32,7 +32,7 @@ After publishing a Desktop release on GitHub, run `scripts/mirror-desktop-releas
 
 ## TinyASR libraries
 
-The speech recognizer for iOS, Android and the browser (`services/voice/tinyasr-ffi`) is served from `https://runtime.allternit.com/tinyasr-ffi/v<version>/`: `TinyAsr.xcframework.zip`, `tinyasr-ffi-<version>.aar`, `tinyasr.wasm`, `tinyasr-relaxed.wasm` and `tinyasr.mjs`, each with a `.sha256`, plus `SHA256SUMS`. These are the libraries only; the language packs are under `voice-packs/v1/tinyasr/`.
+The speech recognizer for iOS, Android and the browser (`services/voice/tinyasr-ffi`) is served from `https://runtime.allternit.com/tinyasr-ffi/v<version>/`: `TinyAsr.xcframework.zip`, `tinyasr-ffi-<version>.aar`, `tinyasr.wasm`, `tinyasr-relaxed.wasm`, `tinyasr.mjs` and `NOTICES.txt` (licences), each with a `.sha256`, plus `SHA256SUMS`. The AAR carries the same notices as `assets/licenses/tinyasr-ffi.txt`, a path of its own in the app. These are the libraries only; the language packs are under `voice-packs/v1/tinyasr/`.
 
 The **TinyASR artifacts** workflow (`.github/workflows/tinyasr-artifacts.yml`) builds and uploads them. It is started by hand. By default it only builds and checks; `publish=true` also uploads, from `main` only, then checks every file's sha256 through `runtime.allternit.com`:
 

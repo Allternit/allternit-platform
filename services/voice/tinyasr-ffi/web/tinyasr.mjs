@@ -1,3 +1,6 @@
+// Contains TinyASR (https://github.com/dkaraush/tinyasr) and the Rust standard library, both Apache-2.0.
+// Full licence text: NOTICES.txt beside this file. Keep the two together when you copy them.
+//
 // TinyASR in the browser: a small layer over the wasm exports (include/tinyasr_ffi.h). Run it in a worker: calls block.
 //
 //   const bytes = await fetch(supportsRelaxedSimd() ? relaxedUrl : url).then((r) => r.arrayBuffer());

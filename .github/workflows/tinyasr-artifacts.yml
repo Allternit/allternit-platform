@@ -3,7 +3,7 @@ name: TinyASR artifacts
 # Builds the on-device speech recognizer for the phones and the browser from
 # services/voice/tinyasr-ffi (scripts/build-tinyasr-artifacts.sh):
 #   TinyAsr.xcframework.zip, tinyasr-ffi-<version>.aar, tinyasr.wasm,
-#   tinyasr-relaxed.wasm, tinyasr.mjs, each with a sha256.
+#   tinyasr-relaxed.wasm, tinyasr.mjs, NOTICES.txt (licences), each with a sha256.
 #
 # By hand only, from the Actions tab or:
 #   gh workflow run tinyasr-artifacts.yml                             # build and check, 14-day workflow artifact
@@ -135,7 +135,7 @@ jobs:
               *.wasm) echo application/wasm ;;
               *.mjs) echo 'text/javascript; charset=utf-8' ;;
               *.zip) echo application/zip ;;
-              *.sha256 | SHA256SUMS) echo 'text/plain; charset=utf-8' ;;
+              *.sha256 | *.txt | SHA256SUMS) echo 'text/plain; charset=utf-8' ;;
               *) echo application/octet-stream ;;
             esac
           }
@@ -144,8 +144,8 @@ jobs:
             [ "$path" = dist/SHA256SUMS ] || line "${path#dist/}"
           done >"$RUNNER_TEMP/files"
           line SHA256SUMS >>"$RUNNER_TEMP/files"
-          # five packages, a .sha256 for each, and SHA256SUMS
-          [ "$(wc -l <"$RUNNER_TEMP/files")" -eq 11 ] || { cat "$RUNNER_TEMP/files"; echo "::error::Expected 11 files."; exit 1; }
+          # five packages and NOTICES.txt, a .sha256 for each, and SHA256SUMS
+          [ "$(wc -l <"$RUNNER_TEMP/files")" -eq 13 ] || { cat "$RUNNER_TEMP/files"; echo "::error::Expected 13 files."; exit 1; }
 
       # Asks the bucket, not the public host, which could remember a "not found" from before the upload.
       - name: Upload

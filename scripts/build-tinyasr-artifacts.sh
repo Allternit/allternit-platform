@@ -8,7 +8,8 @@
 #   android  tinyasr-ffi-<version>.aar: arm64-v8a and x86_64, minSdk 26, 16 KB pages.
 #            Needs NDK 27.2.12479018 (the one :ondevice uses) and a JDK.
 #   wasm     tinyasr.wasm (simd128) and tinyasr-relaxed.wasm (plus relaxed-simd), both
-#            single-threaded, with their loader tinyasr.mjs. Needs Node 22 or later.
+#            single-threaded, with their loader tinyasr.mjs and NOTICES.txt (licences).
+#            Needs Node 22 or later.
 #   DIR      default: target/tinyasr-artifacts. Every file gets a <file>.sha256 beside it.
 # env: ANDROID_NDK_HOME (default: the pinned NDK in $ANDROID_HOME), CARGO_TARGET_DIR
 set -euo pipefail
@@ -23,7 +24,7 @@ OUT="$ROOT/target/tinyasr-artifacts"
 TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 
 die() { echo "build-tinyasr-artifacts: $*" >&2; exit 1; }
-usage() { sed -n '5,16s/^# \{0,1\}//p' "$0"; }
+usage() { sed -n '5,17s/^# \{0,1\}//p' "$0"; }
 
 PARTS=()
 while [ $# -gt 0 ]; do
@@ -69,6 +70,22 @@ need_targets() {
   for t in "$@"; do
     grep -qx "$t" <<<"$installed" || die "missing Rust target: run 'rustup target add $t' in $ROOT"
   done
+}
+
+# notices FILE TARGET FEATURES: the licence text that ships with a library. Fails unless it names every crate that
+# is linked in, at its exact version, so a dependency update cannot ship without its notice.
+notices() {
+  local list="$CRATE/THIRD-PARTY-NOTICES.txt" license="$ROOT/services/voice/vendor/tinyasr/LICENSE" crates name version
+  grep -q 'Permission is hereby granted' "$list" || die "missing or incomplete: $list"
+  grep -q 'Apache License' "$license" || die "missing or incomplete: $license"
+  crates="$(cargo tree --locked -p tinyasr-ffi --features "$3" --target "$2" -e normal,no-proc-macro \
+    --prefix none --format '{p}')"
+  grep -q '^tinyasr v' <<<"$crates" || die "cannot list the linked crates"
+  while read -r name version _; do
+    [ "$name" = tinyasr-ffi ] || grep -qF -- "- $name ${version#v}: " "$list" ||
+      die "$name ${version#v} is linked in but has no notice in $list"
+  done <<<"$crates"
+  cat "$list" "$license" >"$1"
 }
 
 # The same bytes for the same inputs: fixed times, sorted names, no extra attributes.
@@ -171,7 +188,15 @@ android() {
   zip_dir "$WORK/classes" "$aar/classes.jar"
   cp "$CRATE/android/AndroidManifest.xml" "$CRATE/android/proguard.txt" "$aar/"
   : >"$aar/R.txt"
+  # An asset under our own name: assets of libraries are merged into the app, and unlike META-INF/LICENSE no other
+  # library has this path. The app can read it with AssetManager.
+  mkdir -p "$aar/assets/licenses"
+  for t in aarch64-linux-android x86_64-linux-android; do
+    notices "$aar/assets/licenses/tinyasr-ffi.txt" "$t" dist,jni
+  done
   zip_dir "$aar" "$OUT/tinyasr-ffi-$VERSION.aar"
+  unzip -p "$OUT/tinyasr-ffi-$VERSION.aar" assets/licenses/tinyasr-ffi.txt |
+    cmp - "$aar/assets/licenses/tinyasr-ffi.txt" || die "the AAR does not have its licence notices"
   publish "tinyasr-ffi-$VERSION.aar"
 }
 
@@ -189,7 +214,9 @@ wasm() {
   # the two must not be the same build
   ! cmp -s "$OUT/tinyasr.wasm" "$OUT/tinyasr-relaxed.wasm" || die "both wasm files are identical"
   cp "$CRATE/web/tinyasr.mjs" "$OUT/"
-  publish tinyasr.wasm tinyasr-relaxed.wasm tinyasr.mjs
+  grep -q 'NOTICES.txt' "$OUT/tinyasr.mjs" || die "tinyasr.mjs does not name its licence notices"
+  notices "$OUT/NOTICES.txt" wasm32-unknown-unknown dist
+  publish tinyasr.wasm tinyasr-relaxed.wasm tinyasr.mjs NOTICES.txt
 }
 
 for part in "${PARTS[@]}"; do
