@@ -206,6 +206,7 @@ internal fun RoomTraceSheet(
                 Text("Goes to this member only", color = c.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp))
                 host.composer(
                     BotComposerSpec(
+                        bot = m.botId?.let { store.bot(it) },
                         sessionOpen = true,
                         placeholder = "Message only ${m.display}",
                         sendDisabled = sending,

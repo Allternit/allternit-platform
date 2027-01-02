@@ -4,6 +4,8 @@
 #   scripts/android-check.sh            run every check
 #   scripts/android-check.sh --dry-run  print the commands only
 # Needs JDK 17 (JAVA_HOME) and the Android SDK (ANDROID_HOME or local.properties).
+# Builds the TinyASR AAR from source when no published one is pinned: that needs cargo with the targets
+# aarch64-linux-android and x86_64-linux-android, and ndk;27.2.12479018 in ANDROID_HOME (or ANDROID_NDK_HOME).
 # The phonelink build needs app/libs/Mesh.aar (gitignored, built by
 # infrastructure/mesh/tsnet-ios/build-android.sh); without it those steps are skipped.
 set -euo pipefail
@@ -28,6 +30,11 @@ run() {
 run node ../../../contracts/design-tokens/generate.mjs --check
 # 0b. The generated API client must match the OpenAPI specs (contracts/mobile-api).
 run node ../../../contracts/mobile-api/generate.mjs --check
+
+# 0c. The TinyASR AAR :feature:chat uses (Gradle does not build it). Skipped inside when it is current.
+if grep -q '^val tinyAsrSha256 = ""$' feature/chat/build.gradle.kts; then
+  run ../../../scripts/build-tinyasr-artifacts.sh --if-changed android
+fi
 
 # 1. Google Play build (the TWA app as shipped) + its unit tests + lint.
 run ./gradlew :app:assemblePlayDebug :app:testPlayDebugUnitTest :app:lintPlayDebug

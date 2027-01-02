@@ -1557,11 +1557,21 @@ const voiceAPI = {
   /** Local Voice Session endpoint (ws URL + per-run token) for allternit-ai's voice client. */
   getSessionEndpoint: (): Promise<{ httpUrl: string; wsUrl: string; port: number; token?: string } | null> =>
     ipcRenderer.invoke('voice:session-endpoint'),
-  startDictation: (): Promise<{ success: boolean; error?: string }> =>
-    ipcRenderer.invoke('voice:start-dictation'),
+  startDictation: (options?: { language?: string }): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke('voice:start-dictation', options),
   stopDictation: (): Promise<void> => ipcRenderer.invoke('voice:stop-dictation'),
-  transcribe: (wav: ArrayBuffer): Promise<{ text?: string; error?: string; status?: 'downloading' }> =>
-    ipcRenderer.invoke('voice:transcribe', wav),
+  transcribe: (wav: ArrayBuffer, options?: { language?: string }): Promise<{
+    text?: string;
+    error?: string;
+    status?: 'downloading';
+    pack?: string;
+    pct?: number;
+    sizeBytes?: number;
+    code?: 'language_unavailable' | 'language_unknown';
+    language?: string;
+    managedRoute?: string | null;
+  }> =>
+    ipcRenderer.invoke('voice:transcribe', wav, options),
   onTranscript: (callback: (event: { text: string; isFinal: boolean }) => void): (() => void) => {
     const handler = (_: IpcRendererEvent, event: { text: string; isFinal: boolean }) => callback(event);
     ipcRenderer.on('voice:transcript', handler);

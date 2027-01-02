@@ -199,7 +199,7 @@ struct VoiceSettingsSheet: View {
         settingsRow(title: "Language", detail: "Speech recognition and playback language") {
             Picker(selection: Binding(
                 get: { settings.speechLanguage },
-                set: { settings.speechLanguage = $0 }
+                set: { SpeechPacks.shared.pick($0) }
             )) {
                 Text("System default").tag(SpeechLanguage?.none)
                 ForEach(SpeechLanguage.allCases, id: \.self) { language in

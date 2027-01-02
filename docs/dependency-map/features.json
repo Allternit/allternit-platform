@@ -967,6 +967,9 @@
         "allternit/cmd/allternit-api/src/voice_*",
         "allternit/cmd/allternit-cloud-api/src/routes/voice_*",
         "allternit/services/voice",
+        "allternit/services/voice/tinyasr-ffi",
+        "allternit/scripts/build-tinyasr-artifacts.sh",
+        "allternit/.github/workflows/tinyasr-artifacts.yml",
         "allternit/services/voice-tts",
         "allternit/contracts/speech",
         "allternit/services/voice/src/session/speech.rs",
@@ -991,6 +994,10 @@
         "allternit/surfaces/docs/guides/speech.mdx"
       ],
       "decisions": [
+        {
+          "on": "2027-01-02",
+          "note": "TinyASR approved as the on-device listener on every surface, behind the light profile; Apple's recognizer and Moonshine stay as backups. localSttSelections.light in contracts/speech/catalog.json is tinyasr and switches every surface."
+        },
         {
           "on": "2026-12-19",
           "note": "Draft change. Six conversation combinations preserve explicit listening consent. Local retry is bounded. Telegram, WhatsApp and Discord require opt-in per binding."

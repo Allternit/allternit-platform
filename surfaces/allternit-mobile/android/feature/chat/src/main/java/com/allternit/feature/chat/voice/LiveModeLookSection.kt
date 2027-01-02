@@ -106,7 +106,7 @@ fun LiveModeLookSection(bot: VoiceBot? = null, modifier: Modifier = Modifier, in
                 }
             },
         )
-        Text("Bot's colour follows whichever bot you talk with. Muted and stopped calls turn grey.", color = c.textSecondary, fontSize = 12.sp)
+        Text("Bot's colour follows whichever bot you talk with. The dictation line uses this colour too. Muted and stopped calls turn grey.", color = c.textSecondary, fontSize = 12.sp)
 
         if (bot == null) {
             Text("Caption size", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)

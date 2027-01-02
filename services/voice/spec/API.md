@@ -45,7 +45,7 @@ a dangling `audio_url` and was a documented bug — see
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `id` | string | `moonshine-tiny-en` or `parakeet-tdt-0.6b-v3-int8` |
+| `id` | string | `tinyasr`, `moonshine-tiny-en` or `parakeet-tdt-0.6b-v3-int8` |
 | `name` | string | Human-readable name |
 | `language` | string | Supported language |
 | `supports_streaming` | boolean | Whether streaming is supported (true) |
@@ -69,6 +69,87 @@ a dangling `audio_url` and was a documented bug — see
 | `pct` | number? | 0..1 progress across the whole pack while `downloading` |
 | `error` | string? | Error message when `state=error` |
 | `size_bytes` | integer? | On-disk size once `ready` |
+| `download_bytes` | integer | What installing the pack downloads, including a pack it requires |
+
+## TinyASR contract
+
+Status: the default recognizer.
+`contracts/speech/catalog.json` (`localStt.tinyasr`) carries the data.
+`localSttSelections.light` is `tinyasr`, so a request that names no model, or
+`light`, `small` or `default`, runs TinyASR in the request's `language`.
+
+**Packs.** `tinyasr-base` holds the files every language needs (TinyASR's own
+Silero VAD). `tinyasr-<id>` holds one of the 38 language packs, e.g.
+`tinyasr-en-es-it-pt`. TinyASR's `silero_vad.onnx` is not the same file as the
+one in `small`; keep them in their own pack directories and never at one flat
+mirror path.
+
+**Gzip manifest entry.** Built from a catalog file entry (`file`, `bytes`,
+`sha256`):
+
+| Field | Value |
+|-------|-------|
+| `asset` | `<assetBase>/<file>.gz`, e.g. `tinyasr/0b8ad96c/en-es-it-pt.tzf.gz` |
+| `sha256`, `size` | Of the gzip bytes, not the unpacked file |
+| `encoding` | `gzip` |
+| `upstream` | `<upstreamBase>/<file>.gz`, at a pinned commit |
+
+Download the mirror copy (`<mirror base>/<asset>`) first, then `upstream`. Check
+the sha256 of the gzip bytes, stream-unpack to `<file>.part`, rename to `<file>`,
+then write a marker. A pack is installed only when the marker exists.
+
+**Language.** One recognition uses one language: the person's setting, else the
+app locale. Clients reduce a locale before sending it, by alias or base code, so
+`ar-EG` from a phone's locale becomes `ar`; a variant such as `ar-EG` is sent
+only when the person picked it. The service resolves the value it receives:
+
+1. An exact recognizer code from a pack's `languages` (case, `-` and `_` ignored).
+2. The longest match in `languageAliases` (`zh-Hant-TW` matches `zh-Hant`).
+3. The base code. A base code stands for the pack's first variant (`uz` is
+   `uz-Latn`).
+
+`languagePack` then names the pack. Bare `ku` resolves to nothing, because
+Kurmanji and Sorani are different languages: ask which. If nothing matches, the
+answer is `language_unavailable`, never another language.
+
+**Automatic (`language=auto`).** Only for a whole recording (`POST /v1/stt`).
+`tinylid` chooses among the languages of installed packs. If `other` wins, or the
+probability is below `tinylid.minProbability`, the answer is `language_unknown`.
+Live audio never guesses.
+
+**Errors.** Both are **422** with a stable `code`:
+
+```json
+{
+  "error": "Somali speech is not available on this device.",
+  "code": "language_unavailable",
+  "language": "so",
+  "managed_route": "azure"
+}
+```
+
+| `code` | When | Extra fields |
+|--------|------|--------------|
+| `language_unavailable` | No pack covers the language | `language` as sent; `managed_route`, the provider id from `defaultManagedRoutes`, or `null` |
+| `language_unknown` | `auto` could not decide, or `auto` was sent with live audio | `language: "auto"` |
+
+`managed_route` is an offer, not a fallback: a client uses it only after its
+normal consent and budget checks. A pack that exists but is still downloading
+keeps the **503** `voice_pack_downloading` answer, with `pack: "tinyasr-<id>"`.
+
+**Recognizer choice for `light`.** The service uses the TinyASR
+pack for the language. One exception covers machines upgrading from Moonshine:
+while the English pack is missing, or if it does not load, English stays on an
+installed Moonshine and the pack downloads in the background (also at service
+start). Moonshine's files are deleted only after the English pack has loaded.
+Other languages never fall back to Moonshine. Offline, an installed Moonshine
+keeps handling English; a language with no installed pack cannot be transcribed
+until its pack has downloaded.
+
+**Detector pack.** The first `language=auto` request downloads `tinyasr-lid`.
+`auto` needs at least one installed language pack.
+
+**Decoding.** HTTP and Voice Session recognition feed a live TinyASR session.
 
 ## Endpoints
 
@@ -87,7 +168,7 @@ pack states. Never triggers downloads.
   "timestamp": 1234567890000,
   "features": ["tts", "stt", "streaming"],
   "engine": "sherpa-onnx",
-  "stt_ready": false,           // Moonshine loaded
+  "stt_ready": false,           // the default recognizer is loaded (in English)
   "stt_accurate_ready": false,  // Parakeet loaded
   "tts_ready": false,
   "num_threads": 2,
@@ -101,26 +182,44 @@ Model pack download states (see PackStatus). Never triggers downloads.
 
 **Response 200:** `{ "packs": [ /* PackStatus */ ] }`
 
-Packs: `small` (default, ~39 MB download: Silero VAD + Moonshine tiny EN +
+Packs: `small` (default, ~9 MB download: Silero VAD +
 Smart Turn v3.2, the end-of-turn model the voice
 session layer uses; fetched from its pinned Hugging Face revision unless
 `ALLTERNIT_VOICE_MODEL_BASE` points at a mirror), `tts` (~350 MB: Kokoro-82M
 v1.0 fp32, downloaded on the first TTS request) and `accurate` (~487 MB:
 Parakeet TDT 0.6B v3 int8).
+TinyASR adds `tinyasr-base`, `tinyasr-lid` and one `tinyasr-<id>` per language
+group; a language pack also installs `tinyasr-base`. Moonshine is its own
+`moonshine` pack. These appear in `GET /v1/models` only once installed,
+downloading or failed.
 Files are sha256-checked against hashes pinned in `src/models.rs`, downloaded
 to `<file>.part` (resumed with HTTP Range after an interruption) and only
 moved/extracted into place after the hash matches. Base URL:
-`ALLTERNIT_VOICE_MODEL_BASE` (default: the k2-fsa sherpa-onnx GitHub release
-assets). Model dir: `ALLTERNIT_VOICE_MODEL_DIR` (default
+`ALLTERNIT_VOICE_MODEL_BASE`, used alone at `<base>/<asset>`. Without it:
+`https://runtime.allternit.com/voice-packs/v1` first, then the pinned upstream
+URL. Model dir: `ALLTERNIT_VOICE_MODEL_DIR` (default
 `~/.allternit/models/voice`).
 
 ### `POST /v1/models/:pack`
 
-Start downloading `small` or `accurate` in the background (idempotent; does
+Start downloading a pack (`small`, `accurate`, `tts`, `voices` or a `tinyasr-*`
+pack) in the background (idempotent; does
 nothing if installed). For a settings screen that pre-fetches packs; normal
 requests download on first use.
 
-**Response 202:** the pack's `PackStatus`. **404:** unknown pack.
+**Response 202:** the pack's `PackStatus`, already `downloading` unless it was
+ready. **404:** unknown pack.
+
+### `DELETE /v1/models/:pack`
+
+Delete a downloaded speech language (a `tinyasr-<id>` pack), or what a failed
+download left. Anything listening with it stops with an error first.
+`tinyasr-base` and `tinyasr-lid` stay until the last language is removed. A later
+request for the language downloads it again.
+
+**Response 200:** the pack's `PackStatus`. **400:** not a speech language.
+**404:** unknown pack. **409:** still downloading, or its files could not be
+removed.
 
 ### `GET /v1/voices`
 
@@ -139,7 +238,7 @@ Get a specific voice.
 
 ### `GET /v1/stt/models`
 
-List STT models.
+List STT models: `tinyasr`, `moonshine-tiny-en` and `parakeet-tdt-0.6b-v3-int8`.
 
 **Response 200:** `[ /* SttModel */ ]`
 
@@ -203,13 +302,15 @@ per sentence).
 
 Transcribe uploaded audio. Accepts WAV (PCM 8/16/24/32-bit, float32, G.711
 μ-law/A-law; any sample rate; downmixed to mono) or raw 16 kHz s16le PCM.
-Audio is resampled to 16 kHz; Silero VAD finds speech segments; the
-recogniser (`model` field or `moonshine` default) transcribes each.
+Audio is resampled to 16 kHz. TinyASR, the default, listens to it as a live
+session; for the other models Silero VAD finds speech segments and the
+recogniser transcribes each.
 
 **Request body:** `multipart/form-data` with fields:
 - `audio` (required): audio bytes
-- `language` (optional): language hint (echoed back)
-- `model` (optional): `moonshine` (default, small pack) | `parakeet`
+- `language` (optional): language hint (echoed back). With TinyASR it selects
+  the recognizer; see [TinyASR contract](#tinyasr-contract)
+- `model` (optional): `tinyasr` (default) | `moonshine` | `parakeet`
   (accurate pack; triggers its download on first use). The ids from
   `GET /v1/stt/models` and the pack names `small`/`accurate` also work.
 - `sample_rate` (optional): only for raw PCM uploads (no WAV header);
@@ -239,7 +340,7 @@ not emit per-word confidence.
 **415:** Unsupported container (e.g. WebM/Opus — decode to WAV client-side).
 **503:** STT engine unavailable. While the model pack is still downloading
 (first use) the body is
-`{"error":"Downloading the voice pack (39 MB)… try again in a moment.","code":"voice_pack_downloading","pack":"small","pct":0.4,"size_bytes":…,"retry_after_secs":5}`
+`{"error":"Downloading the voice pack (34 MB)… try again in a moment.","code":"voice_pack_downloading","pack":"tinyasr-en-es-it-pt","pct":0.4,"size_bytes":…,"retry_after_secs":5}`
 with a `Retry-After` header; the download is already running, so retry.
 `/v1/stt/stream` answers the same way before the stream starts.
 
@@ -258,7 +359,8 @@ Streaming STT over one chunked HTTP request.
 **Request:** body = raw s16le mono PCM, sent in chunks as it is captured
 (any `Content-Type`; the API gateway forces `application/json`, which is
 ignored). Query: `?sample_rate=` (default 16000, 4000–192000; resampled to
-16 kHz internally), `?model=moonshine|parakeet`.
+16 kHz internally), `?model=tinyasr|moonshine|parakeet`.
+TinyASR adds `?language=`, which must name one language (not `auto`).
 
 **Response 200:** `application/x-ndjson` events:
 
@@ -336,5 +438,6 @@ Service metrics.
 Errors use standard HTTP status codes with a `{ "error": "..." }` body:
 `400` for malformed requests (missing audio, empty text, unknown
 model/voice/format), `404` for missing resources, `415` for unsupported audio
-containers, `503` when an engine cannot be initialised (e.g. model download
+containers, `422` for a language TinyASR cannot recognize (see
+[TinyASR contract](#tinyasr-contract)), `503` when an engine cannot be initialised (e.g. model download
 failure; `GET /v1/models` then shows the pack in `error` state).

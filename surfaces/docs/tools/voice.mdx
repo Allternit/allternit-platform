@@ -1,13 +1,13 @@
 ---
 title: 'Voice Service'
-description: 'Local speech-to-text and text-to-speech sidecar (sherpa-onnx: Silero VAD, Moonshine/Parakeet STT, Kokoro TTS) with first-use model downloads.'
+description: 'Local speech-to-text and text-to-speech sidecar (sherpa-onnx: TinyASR/Parakeet STT, Kokoro TTS) with first-use model downloads.'
 ---
 
 ## Overview
 
 The **Allternit Voice Service** (`services/voice`, crate `voice-service`) is a Rust HTTP sidecar used by Gizzi Code and Allternit Desktop. Both directions are real and run on [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) inside the single binary — no cloud voice APIs, no Python, no whisper.cpp:
 
-- **STT:** Silero VAD finds speech segments; **Moonshine tiny** (English, default) or **Parakeet TDT 0.6B v3** (accurate) transcribes them. Any sample rate is accepted (resampled to 16 kHz); 8 kHz phone audio including G.711 μ-law WAV works.
+- **STT:** **TinyASR** (default, one language per request) or **Parakeet TDT 0.6B v3** (accurate). Any sample rate is accepted (resampled to 16 kHz); 8 kHz phone audio including G.711 μ-law WAV works.
 - **TTS:** **Kokoro-82M v1.0** (fp32, Apache-2.0), 28 English voices (default `af_heart`), 24 kHz, run by the separate program `allternit-tts` (GPL-3.0-or-later, `services/voice-tts`), which the service starts as a child process. The in-browser engine (web app and m.allternit.com) uses the int8 build of the same model instead (`kokoro-int8-multi-lang-v1_0`, 114 MB model, 166 MB pack, same voices).
 
 Voice cloning is not part of this service. The remaining product surfaces (Desktop speak button, voice picker UI, Gizzi `/speak`) are specified in `docs/specs/tts-product.md`.
@@ -23,9 +23,27 @@ installer. Poll `GET /v1/models` for state (`missing`, `downloading` with
 
 | Pack | Contents | Size |
 |------|----------|------|
-| `small` (default) | Silero VAD + Moonshine tiny EN + Smart Turn v3.2 | ~39 MB |
+| `small` (default) | Silero VAD + Smart Turn v3.2 | ~9 MB |
+| `moonshine` | Moonshine tiny EN, for `model=moonshine` | ~30 MB |
 | `tts` | Kokoro-82M v1.0 fp32 (first text-to-speech use) | ~350 MB |
 | `accurate` | Parakeet TDT 0.6B v3 int8 (CC-BY-4.0) | ~487 MB |
+
+## TinyASR
+
+[TinyASR](https://github.com/dkaraush/tinyasr) is the default recognizer
+(`light`). Each request is recognized in one language. A machine that already
+has Moonshine keeps it for English until the English pack has loaded.
+
+| Pack | Contents | Download |
+|------|----------|----------|
+| `tinyasr-base` | Voice detection every language needs | ~2 MB |
+| `tinyasr-<id>` | One of 38 language packs | ~30-40 MB |
+| `tinyasr-lid` | Language detector for `language=auto` (recordings only) | ~4 MB |
+
+Packs come from `runtime.allternit.com/voice-packs/v1`, then from a pinned
+commit of `huggingface.co/TelegramMessenger/TinyASR`. An installed pack works
+offline. See [Speech-to-text](/api/voice#speech-to-text) for errors and
+[Speech](/guides/speech#recognition-languages) for the language list.
 
 - Packs download from our own mirror, `https://runtime.allternit.com/voice-packs/v1/<file>`, and fall back to the upstream URL (GitHub or Hugging Face) if the mirror fails (logged once). The same pinned sha256 is checked either way. `ALLTERNIT_VOICE_MODEL_BASE` overrides the base and is then used alone, at `<base>/<asset>`. See [Owned downloads](/operations/owned-downloads).
 - `ALLTERNIT_VOICE_THREADS` sets inference threads (default **2**), CPU provider — sized for a ~5-year-old 8 GB laptop.
@@ -37,6 +55,7 @@ installer. Poll `GET /v1/models` for state (`missing`, `downloading` with
 | Component | Licence |
 |-----------|---------|
 | sherpa-onnx (engine) | Apache-2.0 |
+| TinyASR (engine and models) | Apache-2.0 |
 | onnxruntime | MIT |
 | Silero VAD | MIT |
 | Moonshine tiny EN | MIT |
@@ -81,7 +100,7 @@ it). No dylib/DLL accompanies them.
 | POST | `/v1/models/:pack` | Start a pack download in the background |
 | GET | `/v1/voices` | List the 28 Kokoro English voices |
 | GET | `/v1/voices/:id` | Get one voice (404 if unknown) |
-| GET | `/v1/stt/models` | List STT models (moonshine, parakeet) |
+| GET | `/v1/stt/models` | List STT models (tinyasr, moonshine, parakeet) |
 | POST | `/v1/tts` | Synthesise → `audio/wav` bytes (or `format: "pcm16"`) |
 | POST | `/v1/tts/stream` | Sentence-streaming TTS (NDJSON per-sentence pcm16) |
 | POST | `/v1/stt` | Transcribe uploaded audio (multipart; WAV any rate, or raw pcm16 + `sample_rate`) |
@@ -118,7 +137,7 @@ curl http://127.0.0.1:8001/v1/health
 ## Transcribe audio
 
 Send the audio as a multipart form upload (`audio` field; optional
-`language`, `model=moonshine|parakeet`). WAV containers of any sample rate
+`language`, `model=tinyasr|moonshine|parakeet`). WAV containers of any sample rate
 are decoded and resampled to 16 kHz; raw s16le 16 kHz PCM is also accepted.
 
 ```bash
@@ -145,7 +164,7 @@ curl -X POST http://127.0.0.1:8001/v1/tts \
   --output hello.wav
 ```
 
-The first STT request downloads the `small` pack (~39 MB) and the first TTS
+The first STT request downloads its language pack (~34 MB for English) and the first TTS
 request the `tts` pack (~350 MB, a few minutes on a typical connection,
 including unpacking); poll `GET /v1/models` for progress, or start them
 early with `POST /v1/models/<pack>`. Gizzi Code's `/voice` and Desktop dictation wait up to 5 minutes

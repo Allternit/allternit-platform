@@ -328,6 +328,8 @@ internal fun Composer(
     onOpenArtifactId: ((String) -> Unit)? = null,
     /** The open chat's session id: shows its MCP watch rows above the composer and the "Watch an app event" entry. */
     watchSessionId: String? = null,
+    /** The bot this chat is with (id, and its colour when it was given one), for the dictation line's Live mode colour. */
+    dictationBot: Pair<String, String?>? = null,
     /** A Code thread running a terminal: the runtime chip's brain pick switches the terminal's model. */
     terminalSwitch: com.allternit.feature.chat.TerminalBrainSwitch? = null,
     /** The bot-session top deck row (Main chat, Threads, Tasks, Bot): the top half of the tray, tucked behind the card. Null = no top half. */
@@ -473,8 +475,9 @@ internal fun Composer(
     LaunchedEffect(pickerRequest) { if (pickerRequest > 0) pickerOpen = true }
 
     val dictation = rememberDraftListener(watchSessionId to deckHost)
-    val localDraft = dictation as? com.allternit.feature.chat.voice.LocalListener
-    val dictationAvailable = localDraft != null || remember(context) { SpeechRecognizer.isRecognitionAvailable(context) }
+    val localDraft = dictation.replayable()
+    val speech = dictation as? com.allternit.feature.chat.voice.SpeechListener
+    val dictationAvailable = localDraft != null || speech != null || remember(context) { SpeechRecognizer.isRecognitionAvailable(context) }
     val inputMode = LocalInputModeManager.current
     val rest = !focused && !hasDraft && !isStreaming && !dictation.isRecording && !deckOpen
 
@@ -606,7 +609,7 @@ internal fun Composer(
     var dictationOnboarding by remember { mutableStateOf(false) }
     var dictationDiscarded by remember { mutableStateOf(false) }
     var dictationKept by remember { mutableStateOf(false) }
-    androidx.compose.runtime.DisposableEffect(dictation) { onDispose { dictation.stop() } }
+    androidx.compose.runtime.DisposableEffect(dictation) { onDispose { dictation.cancel() } }
     LaunchedEffect(dictation) {
         androidx.compose.runtime.snapshotFlow { dictation.transcript }.collect { t -> if (t.isNotEmpty() && !dictationDiscarded) text = dictationBase + t }
     }
@@ -644,10 +647,14 @@ internal fun Composer(
     fun dictateWithPermission() {
         if (com.allternit.feature.chat.voice.hasMicPermission(context)) startDictation() else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
     }
+    var askingMobileData by remember { mutableStateOf(false) }
+    if (askingMobileData) com.allternit.feature.chat.voice.SpeechMobileDataDialog { askingMobileData = false; dictateWithPermission() }
     fun toggleDictation() {
         Haptics.perform(view, Haptics.Kind.Tap)
         when {
             dictation.isRecording -> dictation.stop()
+            com.allternit.feature.chat.voice.dictationOnboardingShown(context) &&
+                com.allternit.feature.chat.voice.TinyAsrPacks.mustAskAboutMobileData(context) -> askingMobileData = true
             !com.allternit.feature.chat.voice.dictationOnboardingShown(context) -> dictationOnboarding = true
             else -> dictateWithPermission()
         }
@@ -657,7 +664,7 @@ internal fun Composer(
     val startVoice = com.allternit.feature.chat.voice.rememberPrimedPermission(com.allternit.feature.chat.voice.AppPermission.Microphone) { onVoiceMode?.invoke() }
 
     fun send() {
-        dictation.stop()
+        dictation.cancel()
         // A turn needs words (iOS sendMessage guards on the trimmed text); files ride along.
         if (text.isBlank() || sendDisabled || isStreaming || runtimeFilesBlocked) return
         // No brain picked: the picker opens instead of sending (iOS requiresModelPick).
@@ -930,7 +937,10 @@ internal fun Composer(
             DraftAudioRecovery(localDraft, text, dictationBase, dictationOriginal)
             if (dictation.isRecording) DictationPanel(
                 level = dictation.micLevel,
-                onCancel = { dictationDiscarded = true; dictation.stop(); text = dictationBase },
+                label = if (dictation.isFinishing) "Transcribing…" else dictation.status ?: "Listening",
+                languages = if (speech?.canSwitchLanguage == true) speech else null,
+                colors = com.allternit.feature.chat.voice.rememberDictationLineColors(dictationBot?.first, dictationBot?.second, com.allternit.core.design.PolishGlass.isDark()),
+                onCancel = { dictationDiscarded = true; dictation.cancel(); text = dictationBase },
                 onStop = { dictation.stop() },
                 onKeepMine = { dictationKept = true; dictation.stop() },
             )
@@ -1619,7 +1629,7 @@ internal fun CodeLaunchComposer(
     val dictation = rememberDraftListener(actions.host)
     var dictationOriginal by remember { mutableStateOf("") }
     var dictationBase by remember { mutableStateOf("") }
-    androidx.compose.runtime.DisposableEffect(dictation) { onDispose { dictation.stop() } }
+    androidx.compose.runtime.DisposableEffect(dictation) { onDispose { dictation.cancel() } }
     LaunchedEffect(dictation) {
         androidx.compose.runtime.snapshotFlow { dictation.transcript }.collect { t -> if (t.isNotEmpty()) text = dictationBase + t }
     }
@@ -1643,7 +1653,7 @@ internal fun CodeLaunchComposer(
     fun send() {
         if (trimmed.isEmpty()) return
         if (models.selectedId.isNullOrEmpty()) { pickerOpen = true; return }
-        dictation.stop()
+        dictation.cancel()
         Haptics.perform(view, Haptics.Kind.Tap)
         val draft = ComposerDraft(text = trimmed, modelId = com.allternit.feature.bots.runtimes.runtimeChatModelId(com.allternit.feature.bots.runtimes.ChatRuntime.runtimeId, models.selectedId), modelLabel = models.chipLabel, effort = models.selected?.let { models.level(it) })
         text = ""
@@ -1668,7 +1678,7 @@ internal fun CodeLaunchComposer(
                 onDismiss = { bannerDismissal.dismiss() },
             )
         }
-        DraftAudioRecovery(dictation as? com.allternit.feature.chat.voice.LocalListener, text, dictationBase, dictationOriginal)
+        DraftAudioRecovery(dictation.replayable(), text, dictationBase, dictationOriginal)
         LocalComposerOrbs.current(false, false, null)
         // The prompt edge: rules, the model ▾, the status dot.
         Row(Modifier.fillMaxWidth().height(36.dp).zIndex(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2337,6 +2347,12 @@ private fun rememberDraftListener(scope: Any?): com.allternit.feature.chat.voice
     // Only an explicitly selected, installed English pack exposes replayable PCM.
     val voicePrefs = com.allternit.feature.chat.voice.VoicePrefs
     remember(context) { voicePrefs.load(context) }
+    if (com.allternit.feature.chat.voice.TinyAsr.enabled) {
+        // The composer is the first screen, so this is also what starts the one-time language download.
+        LaunchedEffect(voicePrefs.speechLanguage) { com.allternit.feature.chat.voice.TinyAsrPacks.prepare(context) }
+        // Not keyed on the language: the panel changes it while a dictation runs.
+        return remember(scope) { com.allternit.feature.chat.voice.SpeechListener(context, conversation = false) }
+    }
     return remember(scope, voicePrefs.listening, voicePrefs.locale()) {
         if (voicePrefs.listening == voicePrefs.LISTENING_ALLTERNIT && voicePrefs.locale().language == "en" &&
             com.allternit.feature.chat.voice.DeviceVoice.linked &&
@@ -2345,6 +2361,10 @@ private fun rememberDraftListener(scope: Any?): com.allternit.feature.chat.voice
         else com.allternit.feature.chat.voice.Dictation(context)
     }
 }
+
+/** The listener that keeps a failed phrase for a retry, when one is in use. */
+private fun com.allternit.feature.chat.voice.VoiceListener.replayable(): com.allternit.feature.chat.voice.LocalListener? =
+    this as? com.allternit.feature.chat.voice.LocalListener ?: (this as? com.allternit.feature.chat.voice.SpeechListener)?.moonshine
 
 @Composable
 private fun DraftAudioRecovery(

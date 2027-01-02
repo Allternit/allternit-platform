@@ -37,6 +37,11 @@ struct VoicePack: Sendable {
         required: ["silero_vad.onnx"] + ["encoder_model.ort", "decoder_model_merged.ort", "tokens.txt"]
             .map { "\(VoicePackSpec.moonshineDir)/\($0)" },
         defaultBase: VoicePackSpec.defaultBase, overridePrefix: "")
+    /// Conversation once `light` is TinyASR: the same folder without Moonshine,
+    /// so an existing install already counts.
+    static let detector = VoicePack(
+        dir: "small", files: [VoicePackSpec.vad], required: ["silero_vad.onnx"],
+        defaultBase: VoicePackSpec.defaultBase, overridePrefix: "")
     /// Replies: Kokoro-82M + voices + Misaki G2P data (KokoroPackSpec).
     static let kokoro = VoicePack(
         dir: "kokoro-v1", files: KokoroPackSpec.files, required: KokoroPackSpec.files.map(\.installName),
@@ -72,6 +77,11 @@ enum VoicePackState: Equatable, Sendable {
 /// Resolved model paths for the local engine.
 struct VoicePackPaths: Sendable, Equatable {
     let vad: String
+    /// nil when only the detector is installed.
+    let moonshine: MoonshinePaths?
+}
+
+struct MoonshinePaths: Sendable, Equatable {
     let encoder: String
     let decoder: String
     let tokens: String
@@ -79,7 +89,7 @@ struct VoicePackPaths: Sendable, Equatable {
 
 @MainActor
 final class VoicePackManager: ObservableObject {
-    static let shared = VoicePackManager()
+    static let shared = VoicePackManager(pack: LightListening.usesTinyAsr ? .detector : .listening)
     /// The Kokoro reply voice (~190 MB), iOS 18+ only.
     static let kokoro = VoicePackManager(pack: .kokoro)
 
@@ -104,13 +114,16 @@ final class VoicePackManager: ObservableObject {
     var isReady: Bool { state == .ready }
 
     /// Paths to the model files; nil until the pack is installed.
-    var paths: VoicePackPaths? { Self.paths(at: root) }
+    var paths: VoicePackPaths? {
+        guard Self.isInstalled(pack, at: root) else { return nil }
+        return VoicePackPaths(vad: root.appendingPathComponent("silero_vad.onnx").path,
+                              moonshine: Self.moonshine(at: root))
+    }
 
-    nonisolated static func paths(at root: URL) -> VoicePackPaths? {
+    nonisolated static func moonshine(at root: URL = defaultRoot(.listening)) -> MoonshinePaths? {
         guard isInstalled(.listening, at: root) else { return nil }
         let model = root.appendingPathComponent(VoicePackSpec.moonshineDir)
-        return VoicePackPaths(
-            vad: root.appendingPathComponent("silero_vad.onnx").path,
+        return MoonshinePaths(
             encoder: model.appendingPathComponent("encoder_model.ort").path,
             decoder: model.appendingPathComponent("decoder_model_merged.ort").path,
             tokens: model.appendingPathComponent("tokens.txt").path)
@@ -250,7 +263,7 @@ final class VoicePackManager: ObservableObject {
     }
 }
 
-private final class ProgressDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+final class ProgressDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     private let onWritten: @Sendable (Int64) -> Void
     init(onWritten: @escaping @Sendable (Int64) -> Void) { self.onWritten = onWritten }
 

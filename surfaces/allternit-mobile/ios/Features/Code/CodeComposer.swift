@@ -242,7 +242,7 @@ struct CodeLaunchComposer: View {
 
     private func toggleDictation() {
         if dictation.isRecording {
-            dictation.stop()
+            Task { await dictation.finish() }
         } else {
             dictationOriginal = text
             dictationBase = text.isEmpty || text.hasSuffix(" ") ? text : text + " "

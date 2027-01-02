@@ -321,7 +321,7 @@ struct ComputerPhoneScreen: View {
     }
 
     private func toggleDictation() {
-        if dictation.isRecording { dictation.stop() } else { spoken = true; Task { await dictation.start() } }
+        if dictation.isRecording { Task { await dictation.finish() } } else { spoken = true; Task { await dictation.start() } }
     }
 
     /// Types what was said once dictation stops, only while this phone still has control.

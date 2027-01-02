@@ -373,20 +373,18 @@ final class ByokVoiceTransport: VoiceTransport, @unchecked Sendable {
     }
 
     /// Your own ElevenLabs; listening on this phone from `paths`. Throws when no key is saved.
+    @MainActor
     static func elevenLabs(paths: VoicePackPaths, listening: ListeningPreference, session: URLSession = .shared) throws -> ByokVoiceTransport {
         try localListening(paths: paths, listening: listening, vendor: .elevenlabs, session: session)
     }
 
+    @MainActor
     static func localListening(paths: VoicePackPaths, listening: ListeningPreference, vendor: Vendor, session: URLSession = .shared) throws -> ByokVoiceTransport {
         let key = try requireKey(vendor == .openai ? .openai : .elevenlabs)
         let voiceId = VoiceProviderKeys.value(.elevenlabsVoiceId) ?? VoiceProviderKeys.defaultElevenLabsVoice
         let synth = VendorSpeechSynthesizer(vendor: vendor == .openai ? .openai(key: key) : .elevenlabs(key: key, voiceId: voiceId), session: session)
         // Same listening as `LocalVoiceEngineFactory`; only the voice differs.
-        let moonshine = { SherpaMoonshineRecognizer(paths: paths) as LocalRecognizer }
-        let recognizer: LocalRecognizer = switch listening {
-        case .automatic: SystemFirstRecognizer(native: AppleSpeech.makeTranscriber(), moonshine: moonshine)
-        case .allternit: moonshine()
-        }
+        let recognizer = LocalVoiceEngineFactory.recognizer(paths: paths, listening: listening)
         let engine = LocalVoiceEngine(detector: SherpaSpeechDetector(modelPath: paths.vad), recognizer: recognizer, synthesizer: synth)
         return ByokVoiceTransport(vendor: vendor, openAIKey: nil, speech: engine, synth: synth, session: session)
     }

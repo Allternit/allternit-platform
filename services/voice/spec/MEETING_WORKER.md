@@ -30,7 +30,8 @@ allternit-voice-service meeting-worker
 | `LIVEKIT_URL` | yes | LiveKit server, `http(s)://` or `ws(s)://`. |
 | `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` | yes | The server's key pair. Used only to mint the `video.agent` worker JWT. |
 | `MEETING_WORKER_MAX_SESSIONS` | no | How many meetings run at once before the worker declines offers. Default 4. |
-| `MEETING_WORKER_STT_MODEL` | no | `moonshine` (default, from the small pack) or `parakeet` (from the accurate pack, 25 languages). |
+| `MEETING_WORKER_STT_MODEL` | no | `light` (default), `tinyasr`, `moonshine` or `parakeet` (from the accurate pack, 25 languages). `light` is TinyASR. |
+| `MEETING_WORKER_LANGUAGE` | no | The one language TinyASR listens in, as in [API.md](API.md#tinyasr-contract). Default `en`. Used only when the model resolves to TinyASR; Moonshine and Parakeet ignore it. With TinyASR, a language it does not have, or `auto`, stops the worker at start. |
 | `ALLTERNIT_VOICE_THREADS`, `ALLTERNIT_VOICE_MODEL_DIR` | no | Same as for the voice service (see the README). |
 
 Spoken replies need `allternit-tts` next to the binary (or at `ALLTERNIT_TTS_BIN`) and the `tts` pack, the same as the voice service.

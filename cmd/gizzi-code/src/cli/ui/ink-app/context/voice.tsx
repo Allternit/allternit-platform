@@ -4,6 +4,7 @@ export type VoiceState = {
   voiceState: 'idle' | 'recording' | 'processing';
   voiceError: string | null;
   voiceInterimTranscript: string;
+  voiceStatus: string | null;
   voiceAudioLevels: number[];
   voiceWarmingUp: boolean;
 };
@@ -11,6 +12,7 @@ const DEFAULT_STATE: VoiceState = {
   voiceState: 'idle',
   voiceError: null,
   voiceInterimTranscript: '',
+  voiceStatus: null,
   voiceAudioLevels: [],
   voiceWarmingUp: false
 };

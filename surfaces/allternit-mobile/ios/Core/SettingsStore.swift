@@ -1,31 +1,58 @@
 import SwiftUI
 
-/// Speech-locale options for the Voice section (Claude parity: a short list
-/// of common locales, not the full CLDR set). Consumed by dictation
-/// (DictationController builds its SFSpeechRecognizer from it) — persisted
-/// here so the choice survives; nil in SettingsStore means System default.
-enum SpeechLanguage: String, CaseIterable, Sendable {
-    case englishUS = "en-US"
-    case englishUK = "en-GB"
-    case spanish = "es-ES"
-    case french = "fr-FR"
-    case german = "de-DE"
-    case italian = "it-IT"
-    case portuguese = "pt-BR"
-    case japanese = "ja-JP"
+/// A language offered for speech, as a BCP-47 tag. Persisted; nil in
+/// SettingsStore means System default. The short list of common locales, plus
+/// every language with a TinyASR pack once the catalog's `light` is TinyASR.
+struct SpeechLanguage: RawRepresentable, Hashable, Sendable {
+    let rawValue: String
+    /// The language's own name for itself.
+    let label: String
 
-    var label: String {
-        switch self {
-        case .englishUS: return "English (US)"
-        case .englishUK: return "English (UK)"
-        case .spanish: return "Español"
-        case .french: return "Français"
-        case .german: return "Deutsch"
-        case .italian: return "Italiano"
-        case .portuguese: return "Português (BR)"
-        case .japanese: return "日本語"
-        }
+    private init(_ tag: String, _ label: String) {
+        rawValue = tag
+        self.label = label
     }
+
+    init?(rawValue: String) {
+        guard let known = Self.allCases.first(where: { $0.rawValue == rawValue }) else { return nil }
+        self = known
+    }
+
+    /// The choice for a tag such as "fr", which may not be in the list as written.
+    static func matching(_ tag: String) -> SpeechLanguage? {
+        if let exact = SpeechLanguage(rawValue: tag) { return exact }
+        let wanted = RecognitionLanguage(tag, picked: true)
+        guard LightListening.usesTinyAsr, wanted.code != nil else { return nil }
+        let known = allCases.map { ($0, RecognitionLanguage($0.rawValue, picked: true)) }
+        // "zh" and "ar-EG" aren't listed: the plain language is the nearest choice.
+        return (known.first { $0.1.code == wanted.code } ?? known.first { $0.1.baseCode == wanted.baseCode })?.0
+    }
+
+    static let allCases: [SpeechLanguage] = LightListening.usesTinyAsr ? common + morePacks : common
+
+    private static let common = [
+        SpeechLanguage("en-US", "English (US)"), SpeechLanguage("en-GB", "English (UK)"),
+        SpeechLanguage("es-ES", "Español"), SpeechLanguage("fr-FR", "Français"),
+        SpeechLanguage("de-DE", "Deutsch"), SpeechLanguage("it-IT", "Italiano"),
+        SpeechLanguage("pt-BR", "Português (BR)"), SpeechLanguage("ja-JP", "日本語"),
+    ]
+
+    /// The other pack languages. Where the recognizer writes one language in
+    /// two ways, both are offered; Kurdish is offered as its two languages.
+    private static let morePacks: [SpeechLanguage] = {
+        let listed = Set(common.map { RecognitionLanguage($0.rawValue, picked: true).code })
+        let split = ["zh": ["zh-Hans", "zh-Hant"], "no": ["nb", "nn"], "sr": ["sr", "sr-Latn"], "uz": ["uz", "uz-Cyrl"],
+                     "ku-Kurmanji": ["kmr"], "ku-Sorani": ["ckb"]]
+        return SpeechCatalog.TinyAsr.languagePack.keys
+            .filter { !listed.contains($0) }
+            .flatMap { split[$0] ?? [$0] }
+            .map { tag in
+                let name = Locale(identifier: tag).localizedString(forIdentifier: tag)
+                    ?? Locale.current.localizedString(forIdentifier: tag) ?? tag
+                return SpeechLanguage(tag, (name.unicodeScalars.first?.properties.titlecaseMapping ?? "") + name.dropFirst())
+            }
+            .sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
+    }()
 }
 
 /// Voice-mode interaction style (Phase 7b, Claude parity): hands-free
@@ -43,8 +70,10 @@ enum VoiceInteractionMode: String, CaseIterable, Sendable {
     }
 }
 
-/// "Listening" for voice on this device: Automatic uses Apple's on-device
-/// recognizer when this phone has it, Allternit uses Moonshine everywhere.
+/// "Listening" for voice on this device. With Moonshine as the catalog's
+/// `light`: Automatic is Apple's recognizer first, Allternit is Moonshine.
+/// With TinyASR: Automatic is TinyASR, with Apple's until the pack is here;
+/// Allternit never uses Apple's.
 enum ListeningPreference: String, CaseIterable, Sendable {
     case automatic
     case allternit
@@ -187,7 +216,10 @@ final class SettingsStore: ObservableObject {
     /// is also the first-run default; the onboarding sheet offers the same
     /// choice and writes this same key).
     @Published var speechLanguage: SpeechLanguage? {
-        didSet { defaults.set(speechLanguage?.rawValue, forKey: Keys.speechLanguage) }
+        didSet {
+            defaults.set(speechLanguage?.rawValue, forKey: Keys.speechLanguage)
+            if speechLanguage != oldValue { SpeechPacks.shared.fetch(.current, asking: true) }
+        }
     }
     /// Playback/dictation speed — consumed by SpeechSpeaker's utterances
     /// (read-aloud + voice mode replies).
@@ -209,7 +241,7 @@ final class SettingsStore: ObservableObject {
     @Published var voiceRoute: VoiceRoutePreference {
         didSet { defaults.set(voiceRoute.rawValue, forKey: Keys.voiceRoute) }
     }
-    /// Listening on this device (Automatic = Apple's recognizer when available).
+    /// Who listens on this device (see `ListeningPreference`).
     @Published var listening: ListeningPreference {
         didSet { defaults.set(listening.rawValue, forKey: Keys.listening) }
     }

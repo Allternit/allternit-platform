@@ -314,6 +314,14 @@ export function useVoiceIntegration({
         timeoutMs: 10_000
       });
     },
+    onNotice: (message: string) => {
+      addNotification({
+        key: 'voice-status',
+        text: message,
+        priority: 'immediate',
+        timeoutMs: 5_000
+      });
+    },
     enabled: voiceEnabled,
     focusMode: false
   });

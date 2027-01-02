@@ -74,18 +74,73 @@ enum RingPalette: String, CaseIterable, Identifiable, Sendable {
             // A bot without a colour yet keeps the ring's own spectrum.
             guard let c = bot else { return nil }
             return [c, c.opacity(0.75), c]
-        case .ember: return [Color(hex: "#FF6A3D"), Color(hex: "#FFB347"), Color(hex: "#D9433B")]
-        case .ocean: return [Color(hex: "#2F80ED"), Color(hex: "#56CCF2"), Color(hex: "#1B4DB1")]
-        case .aurora: return [Color(hex: "#34D399"), Color(hex: "#22D3EE"), Color(hex: "#A78BFA")]
-        case .rose: return [Color(hex: "#F472B6"), Color(hex: "#FB7185"), Color(hex: "#C084FC")]
-        case .gold: return [Color(hex: "#D4A93C"), Color(hex: "#F5DFA0"), Color(hex: "#9C7A22")]
-        case .graphite: return [Color(hex: "#3A3B3F"), Color(hex: "#8C8E94"), Color(hex: "#1E1F22")]
+        default: return hexes.map { Color(hex: $0) }
         }
     }
 
-    static let spectrumColors: [Color] = ["#ff5f6d", "#ffc371", "#47e891", "#3fa9f5", "#a86bff", "#ff5f6d"].map { Color(hex: $0) }
+    /// The fixed colours; "Bot's colour" has none.
+    var hexes: [String] {
+        switch self {
+        case .spectrum: return ["#ff5f6d", "#ffc371", "#47e891", "#3fa9f5", "#a86bff", "#ff5f6d"]
+        case .bot: return []
+        case .ember: return ["#FF6A3D", "#FFB347", "#D9433B"]
+        case .ocean: return ["#2F80ED", "#56CCF2", "#1B4DB1"]
+        case .aurora: return ["#34D399", "#22D3EE", "#A78BFA"]
+        case .rose: return ["#F472B6", "#FB7185", "#C084FC"]
+        case .gold: return ["#D4A93C", "#F5DFA0", "#9C7A22"]
+        case .graphite: return ["#3A3B3F", "#8C8E94", "#1E1F22"]
+        }
+    }
+
+    static let spectrumColors: [Color] = RingPalette.spectrum.hexes.map { Color(hex: $0) }
     /// Muted and stopped calls.
     static let idle: [Color] = [Color(hex: "#9a9a95"), Color(hex: "#c9c9c4"), Color(hex: "#7c7c78")]
+}
+
+/// The dictation line's colours: the Live mode pick, stop for stop what the
+/// web draws (allternit-ai speaker-style.ts, dictationStops).
+enum DictationLine {
+    /// Left to right, as hex. nil draws the standard line: "Bot's colour"
+    /// without a bot, or with one nobody coloured, or Graphite. `botHex` is the
+    /// colour the bot was given, never one read from its picture.
+    static func stops(palette: RingPalette, botHex: String?, dark: Bool) -> [String]? {
+        let stops: [String]
+        switch palette {
+        case .spectrum: return palette.hexes
+        case .bot:
+            guard let own = botHex.flatMap(BotAccentPalette.normalize),
+                  !BotAccentPalette.neutralAccents.contains(own) else { return nil }
+            stops = [own, shade(own, 1.35), shade(own, 0.7), own]
+        default: stops = palette.hexes + palette.hexes.prefix(1)
+        }
+        return stops.map { visible($0, dark: dark) }
+    }
+
+    /// The same colour, darker (light mode) or lighter (dark mode) only as far
+    /// as it needs for 1.9:1. Measured on the web's panel so both agree;
+    /// BgPanel is a little whiter and a little darker, so it never gets less.
+    private static func visible(_ hex: String, dark: Bool) -> String {
+        let panel = dark ? "#2b2b2a" : "#f4f4f4"
+        let from = channels(hex), toward = dark ? 255.0 : 0
+        var color = hex
+        var k = 0.04
+        while BotAccentPalette.contrast(color, panel) < 1.9, k <= 1 {
+            color = self.hex(from.map { $0 + (toward - $0) * k })
+            k += 0.04
+        }
+        return color
+    }
+
+    private static func shade(_ hex: String, _ k: Double) -> String { self.hex(channels(hex).map { $0 * k }) }
+
+    private static func channels(_ hex: String) -> [Double] {
+        let v = UInt32(hex.dropFirst(), radix: 16) ?? 0
+        return [v >> 16, v >> 8, v].map { Double($0 & 0xFF) }
+    }
+
+    private static func hex(_ channels: [Double]) -> String {
+        "#" + channels.map { String(format: "%02x", Int(min(255, max(0, $0.rounded())))) }.joined()
+    }
 }
 
 enum CaptionSize: String, CaseIterable, Identifiable, Sendable {

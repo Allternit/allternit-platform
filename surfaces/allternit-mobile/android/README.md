@@ -69,6 +69,15 @@ cd infrastructure/mesh/tsnet-ios
 cp Mesh.aar ../../../surfaces/allternit-mobile/android/app/libs/
 ```
 
+**Prerequisite for `nativeapp`: the TinyASR AAR.** `:feature:chat` takes it from `target/tinyasr-artifacts` in the repo root, and Gradle never builds it. `scripts/android-check.sh` does when it is missing or its Rust source changed. By hand, from the repo root:
+
+```sh
+rustup target add aarch64-linux-android x86_64-linux-android   # once per machine, in the repo
+scripts/build-tinyasr-artifacts.sh --if-changed android        # needs JAVA_HOME, and ANDROID_HOME with ndk;27.2.12479018
+```
+
+Without it, a `nativeapp` build stops in `:feature:chat:verifyTinyAsr` and prints the command. With a sha256 in `tinyAsrSha256` (`feature/chat/build.gradle.kts`), Gradle downloads the published AAR instead. That pin is the published file's sha256, never that of a local build.
+
 Then:
 
 ```sh

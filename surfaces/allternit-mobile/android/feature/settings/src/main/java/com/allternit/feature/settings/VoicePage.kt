@@ -322,6 +322,7 @@ internal fun VoicePage(back: () -> Unit) {
     val openLink = rememberLinkOpener()
     var revision by remember { mutableStateOf(0) }
     var scanning by remember { mutableStateOf(false) }
+    var pickingLanguage by remember { mutableStateOf(false) }
     var pasting by remember { mutableStateOf<VoiceVendor?>(null) }
     var draft by remember { mutableStateOf("") }
     var checking by remember { mutableStateOf(false) }
@@ -332,6 +333,7 @@ internal fun VoicePage(back: () -> Unit) {
     // iOS: pull once and merge on Voice page open (the newer copy of each vendor wins).
     LaunchedEffect(Unit) { if (signedIn && VoiceKeySync.sync(context)) revision++ }
 
+    if (pickingLanguage) { SpeechLanguagePage(back = { pickingLanguage = false }); return }
     SPage("Speech", tag = "settingsVoice", onBack = back) {
         SLabel("Where voice runs")
         SNote("Saving a key does not change this choice. Providers bill you directly. Push-to-talk uses phone speech.")
@@ -384,7 +386,7 @@ internal fun VoicePage(back: () -> Unit) {
         sync.error?.let { SError(it) }
         SNote("Disconnect removes a key from this phone only. To cut a key off everywhere, revoke it in your OpenAI or ElevenLabs account.")
         // iOS order: own provider, speech to text, reply voice (VoicePackSections.kt), then the live mode look.
-        SpeechToTextSection()
+        SpeechToTextSection(onPickLanguage = { pickingLanguage = true })
         ReplyVoiceSection()
         com.allternit.feature.chat.voice.LiveModeLookSection(modifier = Modifier.padding(top = 18.dp), inset = 6.dp)
     }

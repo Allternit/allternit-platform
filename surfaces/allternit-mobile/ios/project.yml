@@ -92,6 +92,9 @@ targets:
       - path: AllternitMessages/Panel
       - path: ../shared/login-arrival/login-arrival.html
         buildPhase: resources
+      # Which recognizer `light` is (Core/Voice/ListeningLanguage.swift).
+      - path: ../../../contracts/speech/catalog.json
+        buildPhase: resources
       # Signed import/send Shortcuts the app's guide offers (sources + signing: tools/sign-shortcuts.sh).
       - path: Resources/Shortcuts
         buildPhase: resources
@@ -180,6 +183,11 @@ targets:
       # espeak-ng (GPL-3); replies use KokoroKit (MLX + Misaki) instead.
       - framework: Frameworks/SherpaOnnxC.xcframework
         embed: true
+      # Voice: TinyASR (services/voice/tinyasr-ffi), the on-device recognizer.
+      # Static, linked in, no embed phase; Frameworks/fetch-tinyasr.sh puts it there.
+      # Swift imports it as `TinyAsr`, so no Swift type may have that name.
+      - framework: Frameworks/TinyAsr.xcframework
+        embed: false
       # bzip2 for unpacking `.tar.bz2` voice model packs (Core/Voice/Bz2Tar).
       - sdk: libbz2.tbd
       # libgit2 was built against system zlib (crc32/inflateReset …).

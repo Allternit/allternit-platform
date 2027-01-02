@@ -36,6 +36,32 @@ offline or remove phone-carrier costs.
 An unavailable model, unsupported language or exhausted allowance is reported.
 Speech does not silently substitute English or start a paid provider.
 
+## Recognition languages
+
+Allternit's own listener, TinyASR, turns speech into text on your device.
+
+- **Order.** Allternit's recognizer listens first. On iPhone and in Safari,
+  with **Automatic**, Apple's recognizer fills in while your language downloads.
+  On Android, the phone's on-device recognizer does, when it has one.
+  **Allternit on-device** waits for the download. A device that already has the
+  earlier English recognizer, Moonshine, can use it for English until the
+  English download is ready.
+- **One language at a time.** Your language setting decides, otherwise your
+  device or app language. Live speech is never guessed.
+- **Downloads.** Each language group is its own download, roughly 30-40 MB,
+  with a few more MB the first time. Some downloads cover several languages.
+- **Removing a language.** To free space, choose **Remove** beside a downloaded
+  language in your speech settings. Languages that share one download are removed
+  together. Pick the language again to download it again.
+- **Offline.** A downloaded language works offline. A language you have not
+  downloaded needs a connection once.
+- **Where it comes from.** The models are TinyASR's, under Apache-2.0,
+  downloaded from Allternit's servers, with Hugging Face as the backup source.
+- **Languages on the device.** Afrikaans, Albanian, Amharic, Arabic, Armenian, Assamese, Azerbaijani, Bashkir, Belarusian, Bengali, Bosnian, Bulgarian, Burmese, Cantonese, Chinese, Croatian, Czech, Danish, Dutch, English, Estonian, Finnish, French, Georgian, German, Greek, Gujarati, Hebrew, Hindi, Hungarian, Icelandic, Indonesian, Italian, Japanese, Kannada, Kazakh, Khmer, Korean, Kurdish (Kurmanji or Sorani), Kyrgyz, Lao, Latvian, Lithuanian, Macedonian, Malay, Malayalam, Marathi, Mongolian, Norwegian, Odia, Persian, Polish, Portuguese, Punjabi, Romanian, Russian, Serbian, Sinhala, Slovak, Slovenian, Spanish, Swedish, Tajik, Tamil, Tatar, Telugu, Thai, Turkish, Turkmen, Ukrainian, Urdu, Uzbek and Vietnamese.
+- **Other languages**, such as Somali and Oromo, are not recognized on the
+  device. Allternit says so and does not transcribe them as English. A managed
+  service is used only if you agree and your account allows it.
+
 ## Dictating a draft
 
 In chat, thread and bot composers, press the microphone to dictate. On supported
@@ -65,6 +91,8 @@ after five minutes. Discard it or leave the composer to release the recording.
 
 Use `/voice on` for hold-to-talk dictation. Hold Ctrl+Space or F8, then release
 to transcribe with the configured Speech service. It defaults to this computer.
+The terminal sends the language from `/config`, otherwise your system's, and
+shows progress while a speech download finishes.
 Use `/voice tts` to play short assistant replies for this terminal session. Playback
 requires local Speech and `ffplay`. Text stays visible, including long replies
 and fenced code that playback skips. Use `/voice text` to silence replies or

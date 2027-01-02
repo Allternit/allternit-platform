@@ -728,7 +728,7 @@ async fn start(ctx: &Ctx, opts: &SessionOptions) -> Result<Running, ServerEvent>
         language: opts.language.clone().unwrap_or_else(|| "en".into()),
     };
     let info = factory.info(&stt_opts);
-    let fatal = |e: EngineError| ServerEvent::error(e.code, e.message, true);
+    let fatal = |e: EngineError| ServerEvent::engine_error(e, true);
 
     // Validate before loading anything.
     let _ = resolve(&info.voices, &info.default_voice, None, opts, true)
@@ -957,7 +957,7 @@ async fn update(ctx: &Ctx, s: &mut Running, opts: SessionOptions) {
         match tokio::task::spawn_blocking(move || f.check_voice(o.as_deref(), &v)).await {
             Ok(Ok(())) => {}
             Ok(Err(e)) => {
-                ctx.emit(ServerEvent::error(e.code, e.message, false)).await;
+                ctx.emit(ServerEvent::engine_error(e, false)).await;
                 return;
             }
             Err(e) => {
@@ -975,7 +975,7 @@ async fn update(ctx: &Ctx, s: &mut Running, opts: SessionOptions) {
                 s.info = ctx.factory.info(&next.stt);
             }
             Ok(Err(e)) => {
-                ctx.emit(ServerEvent::error(e.code, e.message, false)).await;
+                ctx.emit(ServerEvent::engine_error(e, false)).await;
                 return;
             }
             Err(e) => {
@@ -1125,8 +1125,7 @@ async fn internal(ctx: &Ctx, s: &mut Running, msg: Internal) -> bool {
         }
         Internal::EngineError { error } => {
             warn!(%error, "voice engine error");
-            ctx.emit(ServerEvent::error(error.code, error.message, false))
-                .await
+            ctx.emit(ServerEvent::engine_error(error, false)).await
         }
     }
 }

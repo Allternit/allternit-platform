@@ -38,6 +38,22 @@ same data into the workspace UI, CLI, platform console, Swift router and Kotlin
 catalog. Do not edit generated blocks manually. Model artifact hashes and download
 manifests remain with the engines that own them.
 
+## On-device recognizers
+
+| Profile | Recognizer |
+|---------|------------|
+| `light` | TinyASR (one language at a time) |
+| `accurate` | Parakeet TDT 0.6B v3 |
+
+The catalog also carries TinyASR (`localStt.tinyasr`): the library and model
+commits, every pack's size and sha256, the language-to-pack table, aliases and
+error codes. Every surface reads `localSttSelections.light` to choose its
+listener. Moonshine (English) stays only where it is already installed, until
+the English pack is ready. The Swift and Kotlin outputs carry the pack tables, and
+`services/voice/tinyasr-ffi` builds the library for iOS, Android and the browser.
+See [recognition languages](/guides/speech#recognition-languages) and the
+[Voice service](/tools/voice#tinyasr).
+
 ## Add or replace a component
 
 Implement the relevant engine contract and register its compiled factory. Declare

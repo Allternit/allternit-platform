@@ -4,6 +4,28 @@ This file contains notices for open-source software incorporated into this produ
 
 ---
 
+## TinyASR
+**License:** Apache-2.0
+
+**Source:** https://github.com/dkaraush/tinyasr (commit `c2e03f26442ab2e4b9e14c3919a85eede2f86d84`)
+
+**Used in:** `services/voice/vendor/tinyasr/` (Rust speech recognition library; no model weights)
+
+**On-device speech recognizer. The vendored copy keeps TinyASR's `LICENSE`; local changes are listed in its `PROVENANCE.md`.**
+
+---
+
+## jni and its dependencies (TinyASR Android library)
+**License:** Apache-2.0 (jni, jni-sys, cesu8, cfg-if, log, thiserror); MIT (combine, bytes, memchr)
+
+**Source:** https://github.com/jni-rs/jni-rs
+
+**Used in:** `tinyasr-ffi-<version>.aar`, built from `services/voice/tinyasr-ffi` with the `jni` feature
+
+**Versions, copyright lines and the MIT text are in `services/voice/THIRD_PARTY_NOTICES.md`.**
+
+---
+
 ## GenOffice
 **License:** Apache-2.0
 
