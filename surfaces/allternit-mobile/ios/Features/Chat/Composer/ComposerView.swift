@@ -221,7 +221,8 @@ struct ComposerView: View {
 
     /// Dictation needs a speech recognizer for the current language.
     private var dictationAvailable: Bool {
-        SFSpeechRecognizer()?.isAvailable ?? false
+        // TinyASR doesn't depend on Apple's; a language it lacks is explained on tap.
+        LightListening.usesTinyAsr || SFSpeechRecognizer()?.isAvailable ?? false
     }
 
     /// A runtime "To:" chip sends text only: files already staged block send (never dropped) until removed or the chip is cleared.
@@ -377,9 +378,13 @@ struct ComposerView: View {
             }
             if dictation.isRecording, !isTerminal {
                 DictationPanel(
+                    bot: chatBot,
+                    isFinishing: dictation.isFinishing,
+                    languages: dictation.languages,
+                    onLanguage: { Haptics.light(); dictation.switchLanguage($0) },
                     onCancel: cancelDictation,
-                    onStop: { Haptics.light(); dictation.stop() },
-                    onKeep: { Haptics.light(); suppressUndoPill = true; dictation.stop() }
+                    onStop: { Haptics.light(); Task { await dictation.finish() } },
+                    onKeep: { Haptics.light(); suppressUndoPill = true; Task { await dictation.finish() } }
                 )
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             } else if showsUndoDictation, !isTerminal {
@@ -1094,7 +1099,7 @@ struct ComposerView: View {
     private func toggleDictation() {
         Haptics.light()
         if dictation.isRecording {
-            dictation.stop()
+            Task { await dictation.finish() }
         } else {
             dictationOriginal = inputText
             dictationBase = inputText.isEmpty || inputText.hasSuffix(" ") ? inputText : inputText + " "

@@ -27,11 +27,12 @@ cp Config/Secrets.xcconfig.example Config/Secrets.xcconfig
 
 `Config/Secrets.xcconfig` is gitignored. Change the key in it only to use your own Clerk instance. A build whose key is still the old `pk_test_your_key_here` placeholder has no Sign in button (AppConfig treats it as no key).
 
-The vendored binaries `Frameworks/Mesh.xcframework`, `Frameworks/libgit2.xcframework`, `Frameworks/SherpaOnnxC.xcframework` and `Packages/OnDeviceLLM/Frameworks/llama.xcframework` aren't in git either; their build scripts are listed in the repo `.gitignore`. In a new worktree, symlink them and copy `Secrets.xcconfig` from a checkout that already has them. Without them, `xcodebuild` fails with "There is no XCFramework found":
+The vendored binaries `Frameworks/Mesh.xcframework`, `Frameworks/libgit2.xcframework`, `Frameworks/SherpaOnnxC.xcframework`, `Frameworks/TinyAsr.xcframework` and `Packages/OnDeviceLLM/Frameworks/llama.xcframework` aren't in git either; their build scripts are listed in the repo `.gitignore`. In a new worktree, symlink them and copy `Secrets.xcconfig` from a checkout that already has them. Without them, `xcodebuild` fails with "There is no XCFramework found":
 
 ```bash
 SRC=<checkout that builds>/surfaces/allternit-mobile/ios
 for f in Mesh libgit2 SherpaOnnxC; do ln -s "$SRC/Frameworks/$f.xcframework" Frameworks/; done
+Frameworks/fetch-tinyasr.sh   # not linked: it is built from this checkout's own Rust source, or reused when current
 mkdir -p Packages/OnDeviceLLM/Frameworks
 # llama is copied, not linked: SwiftPM's binary target and the package .gitignore (llama.xcframework/) both need a real folder
 cp -R "$SRC/Packages/OnDeviceLLM/Frameworks/llama.xcframework" Packages/OnDeviceLLM/Frameworks/
@@ -136,6 +137,14 @@ these files, so add them first:
   it.
 - `Frameworks/SherpaOnnxC.xcframework`: run `Frameworks/fetch-sherpa-onnx.sh`,
   or copy it.
+- `Frameworks/TinyAsr.xcframework`: run `Frameworks/fetch-tinyasr.sh`, also
+  after every change to `services/voice/tinyasr-ffi`. With a sha256 pinned in it,
+  it downloads the published file. With none, it takes the framework from
+  `target/tinyasr-artifacts`, and builds it there first when the sources changed.
+  That build needs Xcode, cargo and, once per Mac,
+  `rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios`
+  (run in the repo, so it applies to the pinned Rust version). Its last line says
+  which one you got.
 - `Config/Secrets.xcconfig`: start from `Secrets.xcconfig.example`.
 
 If they are missing, the archive fails with "There is no XCFramework found",

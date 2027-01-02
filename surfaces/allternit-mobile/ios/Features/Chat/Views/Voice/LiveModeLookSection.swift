@@ -39,7 +39,7 @@ struct LiveModeLookSection: View {
 
             Text("Colour").font(.footnote.weight(.semibold)).foregroundColor(Color("TextPrimary"))
             colourChips
-            Text("Bot's colour follows whichever bot you talk with. Muted and stopped calls turn grey.")
+            Text("Bot's colour follows whichever bot you talk with. Muted and stopped calls turn grey. The line you see while dictating uses this colour too; with no bot, or a bot without its own colour, it keeps its standard colour.")
                 .font(.caption)
                 .foregroundColor(Color.lookSecondary)
 

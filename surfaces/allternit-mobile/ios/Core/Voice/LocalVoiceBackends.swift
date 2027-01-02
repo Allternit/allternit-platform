@@ -36,7 +36,7 @@ final class SherpaSpeechDetector: LocalSpeechDetector {
 final class SherpaMoonshineRecognizer: LocalRecognizer {
     private let recognizer: SherpaOnnxOfflineRecognizer
 
-    init(paths: VoicePackPaths) {
+    init(paths: MoonshinePaths) {
         let moonshine = sherpaOnnxOfflineMoonshineModelConfig(encoder: paths.encoder, mergedDecoder: paths.decoder)
         let model = sherpaOnnxOfflineModelConfig(tokens: paths.tokens, numThreads: 2, moonshine: moonshine)
         var config = sherpaOnnxOfflineRecognizerConfig(featConfig: sherpaOnnxFeatureConfig(), modelConfig: model)
@@ -128,17 +128,28 @@ final class SystemSpeechSynthesizer: LocalSynthesizer, @unchecked Sendable {
 enum LocalVoiceEngineFactory {
     /// `kokoroVoice` is a Kokoro voice id (`KokoroVoices.resolve`); replies
     /// use it on iOS 18+ devices, the system voice elsewhere.
+    @MainActor
     static func make(paths: VoicePackPaths, listening: ListeningPreference = .automatic,
                      kokoroVoice: String = KokoroVoices.defaultId, speed: Double = 1) -> LocalVoiceEngine {
-        let moonshine = { SherpaMoonshineRecognizer(paths: paths) as LocalRecognizer }
-        let recognizer: LocalRecognizer = switch listening {
-        case .automatic: SystemFirstRecognizer(native: AppleSpeech.makeTranscriber(), moonshine: moonshine)
-        case .allternit: moonshine()
-        }
         return LocalVoiceEngine(
             detector: SherpaSpeechDetector(modelPath: paths.vad),
-            recognizer: recognizer,
+            recognizer: recognizer(paths: paths, listening: listening),
             synthesizer: synthesizer(kokoroVoice: kokoroVoice, speed: speed))
+    }
+
+    /// Who turns speech into text, for every engine that listens on this phone.
+    @MainActor
+    static func recognizer(paths: VoicePackPaths, listening: ListeningPreference) -> LocalRecognizer {
+        if LightListening.usesTinyAsr {
+            return PackFirstRecognizer(
+                language: .current, allowsApple: listening == .automatic,
+                tinyAsr: { language in try TinyAsrPack.paths(language).map(TinyAsrSegmentTranscriber.init) },
+                apple: { AppleSpeech.makeTranscriber(locale: $0) },
+                moonshine: { VoicePackManager.moonshine().map(SherpaMoonshineRecognizer.init) })
+        }
+        let moonshine = { paths.moonshine.map(SherpaMoonshineRecognizer.init) as LocalRecognizer? }
+        if listening == .allternit, let recognizer = moonshine() { return recognizer }
+        return SystemFirstRecognizer(native: AppleSpeech.makeTranscriber(), moonshine: moonshine)
     }
 
     static func synthesizer(kokoroVoice: String, speed: Double) -> LocalSynthesizer {
@@ -172,12 +183,12 @@ protocol NativeSegmentTranscriber: AnyObject, Sendable {
 /// session, with one log line.
 final class SystemFirstRecognizer: LocalRecognizer {
     private let native: NativeSegmentTranscriber?
-    private let makeMoonshine: () -> LocalRecognizer
+    private let makeMoonshine: () -> LocalRecognizer?
     private var moonshine: LocalRecognizer?
     private var nativeFailed = false
     private var loggedNotReady = false
 
-    init(native: NativeSegmentTranscriber?, moonshine: @escaping () -> LocalRecognizer) {
+    init(native: NativeSegmentTranscriber?, moonshine: @escaping () -> LocalRecognizer?) {
         self.native = native
         self.makeMoonshine = moonshine
         if native == nil { speechLog.info("system recognizer unavailable; listening on Moonshine") }
@@ -198,14 +209,126 @@ final class SystemFirstRecognizer: LocalRecognizer {
     }
 }
 
+/// Listening once the catalog's `light` is TinyASR: TinyASR when the
+/// language's pack is installed, Apple's recognizer until then (Automatic
+/// only), then an installed Moonshine for English. One language at a time,
+/// never a different one: with nothing for it, the segment is dropped and
+/// `takeProblem` says why. Runs on the engine's queue.
+final class PackFirstRecognizer: LocalRecognizer {
+    private let allowsApple: Bool
+    private let makeTinyAsr: (RecognitionLanguage) throws -> NativeSegmentTranscriber?
+    private let makeApple: (Locale) -> NativeSegmentTranscriber?
+    private let makeMoonshine: () -> LocalRecognizer?
+
+    private var language: RecognitionLanguage
+    private var tinyAsr: NativeSegmentTranscriber?
+    private var apple: NativeSegmentTranscriber?
+    private var moonshine: LocalRecognizer?
+    private var tinyAsrFailed = false
+    private var appleTried = false
+    private var problem: String?
+
+    init(language: RecognitionLanguage, allowsApple: Bool,
+         tinyAsr: @escaping (RecognitionLanguage) throws -> NativeSegmentTranscriber?,
+         apple: @escaping (Locale) -> NativeSegmentTranscriber?,
+         moonshine: @escaping () -> LocalRecognizer?) {
+        self.language = language
+        self.allowsApple = allowsApple
+        makeTinyAsr = tinyAsr
+        makeApple = apple
+        makeMoonshine = moonshine
+    }
+
+    func prepare() {
+        if !loadTinyAsr() { loadApple() }
+    }
+
+    func setLanguage(_ tag: String) {
+        let next = RecognitionLanguage(tag, picked: true)
+        guard next.tag != language.tag else { return }
+        language = next
+        (tinyAsr, apple, moonshine) = (nil, nil, nil)
+        (tinyAsrFailed, appleTried) = (false, false)
+        prepare()
+    }
+
+    func takeProblem() -> String? {
+        defer { problem = nil }
+        return problem
+    }
+
+    func transcribe(_ samples: [Float]) -> String {
+        // Asked at every segment: the pack may have finished downloading.
+        if loadTinyAsr(), let tinyAsr {
+            do { return try tinyAsr.transcribe(samples) } catch { dropTinyAsr(error) }
+        }
+        loadApple()
+        if let apple, apple.isReady {
+            do { return try apple.transcribe(samples) } catch {
+                self.apple = nil
+                speechLog.error("system recognizer failed: \(String(describing: error), privacy: .public)")
+            }
+        }
+        if language.baseCode == "en" {
+            if moonshine == nil { moonshine = makeMoonshine() }
+            if let moonshine { return moonshine.transcribe(samples) }
+        }
+        problem = language.packId == nil
+            ? ListeningProblem.unavailable(language) : ListeningProblem.notReady(language)
+        return ""
+    }
+
+    private func loadTinyAsr() -> Bool {
+        if tinyAsr == nil, !tinyAsrFailed {
+            do { tinyAsr = try makeTinyAsr(language) } catch { dropTinyAsr(error) }
+            if tinyAsr != nil { (apple, moonshine) = (nil, nil) }
+        }
+        return tinyAsr != nil
+    }
+
+    private func dropTinyAsr(_ error: Error) {
+        tinyAsr = nil
+        tinyAsrFailed = true
+        speechLog.error("TinyASR failed, using the backup: \(error.localizedDescription, privacy: .public)")
+    }
+
+    private func loadApple() {
+        guard allowsApple, !appleTried else { return }
+        appleTried = true
+        apple = makeApple(language.locale)
+    }
+}
+
+enum ListeningProblem {
+    static func unavailable(_ language: RecognitionLanguage) -> String {
+        "\(language.name) speech doesn't work on this iPhone yet. Pick another language in Settings › Speech."
+    }
+
+    static func notReady(_ language: RecognitionLanguage) -> String {
+        "\(language.name) speech isn't on this iPhone yet. Get it in Settings › Speech."
+    }
+}
+
 enum AppleSpeechError: Error { case format, timeout, notReady }
 
 enum AppleSpeech {
     /// SpeechAnalyzer/SpeechTranscriber on iOS 26+, else SFSpeechRecognizer
     /// when it can recognize on-device for this locale, else nil (Moonshine).
-    static func makeTranscriber() -> NativeSegmentTranscriber? {
-        if #available(iOS 26.0, *), SpeechTranscriber.isAvailable { return AnalyzerSegmentTranscriber() }
-        return LegacySegmentTranscriber()
+    /// With a `locale`, only that language: no fallback to English.
+    static func makeTranscriber(locale: Locale? = nil) -> NativeSegmentTranscriber? {
+        if #available(iOS 26.0, *), SpeechTranscriber.isAvailable {
+            return AnalyzerSegmentTranscriber(wanted: locale ?? .current)
+        }
+        return LegacySegmentTranscriber(locale: locale)
+    }
+
+    /// Whether Apple can recognize this language on the phone, without audio leaving it.
+    static func supports(_ locale: Locale) async -> Bool {
+        if #available(iOS 26.0, *), SpeechTranscriber.isAvailable {
+            return await SpeechTranscriber.supportedLocale(equivalentTo: locale) != nil
+        }
+        return SFSpeechRecognizer(locale: locale)?.supportsOnDeviceRecognition == true
+            && [.authorized, .notDetermined].contains(SFSpeechRecognizer.authorizationStatus())
     }
 
     static let engineFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
@@ -269,18 +392,20 @@ final class OnceBox<T>: @unchecked Sendable {
 @available(iOS 26.0, *)
 final class AnalyzerSegmentTranscriber: NativeSegmentTranscriber, @unchecked Sendable {
     private let lock = NSLock()
+    private let wanted: Locale
     private var locale: Locale?
     private var format: AVAudioFormat?
 
-    init() {
+    init(wanted: Locale) {
+        self.wanted = wanted
         Task.detached(priority: .utility) { [weak self] in await self?.prepare() }
     }
 
     var isReady: Bool { lock.withLock { locale != nil && format != nil } }
 
     private func prepare() async {
-        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current) else {
-            speechLog.info("SpeechTranscriber has no model for \(Locale.current.identifier, privacy: .public); listening on Moonshine")
+        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: wanted) else {
+            speechLog.info("SpeechTranscriber has no model for \(self.wanted.identifier, privacy: .public)")
             return
         }
         let probe = SpeechTranscriber(locale: locale, preset: .transcription)
@@ -329,8 +454,11 @@ final class LegacySegmentTranscriber: NativeSegmentTranscriber, @unchecked Senda
     private let recognizer: SFSpeechRecognizer
     private let callbacks = OperationQueue()
 
-    init?() {
-        guard let recognizer = SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
+    init?(locale: Locale?) {
+        let found = if let locale { SFSpeechRecognizer(locale: locale) } else {
+            SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+        }
+        guard let recognizer = found,
               recognizer.supportsOnDeviceRecognition else { return nil }
         self.recognizer = recognizer
         recognizer.queue = callbacks

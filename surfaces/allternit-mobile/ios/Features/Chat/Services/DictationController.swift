@@ -1,15 +1,19 @@
 import AVFoundation
+import Combine
 import Foundation
 import Speech
 
 /// Live dictation engine for the composer mic (Claude parity): mic tap →
 /// live transcription into the editable text field.
 ///
-/// Wraps SFSpeechRecognizer + AVAudioEngine behind a MainActor surface.
+/// Recognition is a TinyASR live session when the catalog's `light` is TinyASR
+/// and the language's pack is installed; otherwise Apple's SFSpeechRecognizer,
+/// on-device only. Both sit on AVAudioEngine behind a MainActor surface.
 /// Partial results publish into `transcript` as they arrive — the composer
 /// renders them as base-text + partial so Speech's word corrections replace
 /// earlier words instead of appending. A short silence auto-stops the
-/// session; `stop()` keeps the last transcript for the field to fold in.
+/// session. `stop()` ends at once and keeps the last transcript for the field
+/// to fold in; `finish()` first recognizes the last words.
 ///
 /// Swift 6 notes: the audio tap runs on the render thread and the Speech
 /// result handler on an arbitrary queue, so both cross the actor boundary
@@ -32,6 +36,7 @@ final class DictationController: ObservableObject {
     /// Unsupported locales remain unavailable instead of silently switching
     /// languages.
     private var speechRecognizer: SFSpeechRecognizer? {
+        if LightListening.usesTinyAsr { return SFSpeechRecognizer(locale: RecognitionLanguage.current.locale) }
         let locale = SettingsStore.shared.speechLanguage
             .map { Locale(identifier: $0.rawValue) } ?? .current
         return SFSpeechRecognizer(locale: locale)
@@ -43,6 +48,16 @@ final class DictationController: ObservableObject {
     nonisolated(unsafe) private var audioEngine: AVAudioEngine?
     nonisolated(unsafe) private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     nonisolated(unsafe) private var recognitionTask: SFSpeechRecognitionTask?
+    /// The TinyASR recognition in progress; nil while Apple's listens.
+    private var live: TinyAsrDictation?
+    private var livePackId: String?
+    /// Ends the recognition when its pack is removed in Settings.
+    private var packRemoval: AnyCancellable?
+    /// `finish()` is recognizing the last words; the mic is already off.
+    @Published private(set) var isFinishing = false
+    /// Languages to switch to while talking, the current one first (TinyASR
+    /// only, packs on this phone).
+    @Published private(set) var languages: [SpeechLanguage] = []
     /// Silence auto-stop; re-armed by every partial result.
     private var silenceTask: Task<Void, Never>?
 
@@ -121,6 +136,34 @@ final class DictationController: ObservableObject {
         errorMessage = nil
         transcript = ""
 
+        if LightListening.usesTinyAsr {
+            let wanted = RecognitionLanguage.current
+            SpeechPacks.shared.fetch(wanted, asking: true)
+            if let paths = SpeechPacks.shared.paths(wanted) {
+                guard await requestMicrophone(), mine == generation else { return }
+                do {
+                    try await startLive(paths, keepForRetry: keepForRetry, generation: mine)
+                    return
+                } catch {
+                    guard mine == generation else { return }
+                    teardown()
+                    SpeechPacks.shared.markUnusable(wanted, error)
+                    // Apple's recognizer, or the reason there is none, below.
+                }
+            }
+            let problem = wanted.packId == nil ? ListeningProblem.unavailable(wanted) : ListeningProblem.notReady(wanted)
+            guard SettingsStore.shared.listening == .automatic,
+                  speechRecognizer?.supportsOnDeviceRecognition == true else {
+                errorMessage = problem
+                return
+            }
+            return await startApple(keepForRetry: keepForRetry)
+        }
+        await startApple(keepForRetry: keepForRetry)
+    }
+
+    private func startApple(keepForRetry: Bool) async {
+        let mine = generation
         guard await requestAuthorization(), mine == generation else { return }
         guard let speechRecognizer else {
             errorMessage = "Speech recognition doesn't support the current language."
@@ -150,25 +193,71 @@ final class DictationController: ObservableObject {
         teardown()
     }
 
+    /// End tap when the words matter: turns the mic off, recognizes what is
+    /// left, then ends. Apple's recognizer has nothing to wait for.
+    func finish() async {
+        guard !isFinishing else { return }
+        guard let live, isRecording else { return stop() }
+        isFinishing = true
+        discardRetry()
+        let mine = generation
+        silenceTask?.cancel()
+        stopCapture()
+        let text = await live.finish()
+        // stop() in the meantime: the composer has moved on.
+        guard mine == generation else { return }
+        if !text.isEmpty { transcript = text }
+        teardown()
+    }
+
+    /// Goes on in another installed language; what was said stays.
+    func switchLanguage(_ language: SpeechLanguage) {
+        guard let live, isRecording, !isFinishing, language != languages.first,
+              let paths = SpeechPacks.shared.paths(.init(language.rawValue, picked: true)) else { return }
+        SettingsStore.shared.speechLanguage = language
+        languages = Self.switchable()
+        livePackId = paths.packId
+        live.switchLanguage(paths)
+        scheduleSilenceStop()
+    }
+
+    /// One entry per recognizer language, so English (US) and (UK) are one.
+    private static func switchable() -> [SpeechLanguage] {
+        guard let first = SettingsStore.shared.speechLanguage
+            ?? SpeechLanguage.matching(RecognitionLanguage.current.tag) else { return [] }
+        var seen: Set<String?> = [RecognitionLanguage(first.rawValue, picked: true).code]
+        return [first] + SpeechLanguage.allCases.filter {
+            let language = RecognitionLanguage($0.rawValue, picked: true)
+            return SpeechPacks.shared.paths(language) != nil && seen.insert(language.code).inserted
+        }
+    }
+
     /// Shared teardown for end tap / final result / silence / error: stops
     /// the engine, ends the request, and deactivates the audio session.
     private func teardown() {
         generation += 1
         recording = nil
-        let hadCapture = audioEngine != nil
         silenceTask?.cancel()
         silenceTask = nil
+        live?.cancel()
+        live = nil
+        packRemoval = nil
+        isFinishing = false
+        languages = []
         recognitionTask?.cancel()
         recognitionTask = nil
         recognitionRequest?.endAudio()
         recognitionRequest = nil
-        if let engine = audioEngine {
-            engine.stop()
-            engine.inputNode.removeTap(onBus: 0)
-        }
-        audioEngine = nil
-        if hadCapture { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+        stopCapture()
         isRecording = false
+    }
+
+    private func stopCapture() {
+        guard let engine = audioEngine else { return }
+        engine.stop()
+        engine.inputNode.removeTap(onBus: 0)
+        audioEngine = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     // MARK: - Authorization
@@ -178,9 +267,12 @@ final class DictationController: ObservableObject {
     /// `start()` so it can show the app-owned priming sheet first (Claude
     /// iOS parity: an explainer ahead of the iOS dialogs, shown once per
     /// permission via the AppPermission UserDefaults flag).
-    nonisolated static func systemPromptsPending() -> Bool {
-        SFSpeechRecognizer.authorizationStatus() == .notDetermined
-            || AVAudioApplication.shared.recordPermission == .undetermined
+    static func systemPromptsPending() -> Bool {
+        if AVAudioApplication.shared.recordPermission == .undetermined { return true }
+        // Speech Recognition is Apple's recognizer's permission; TinyASR only needs the mic.
+        if LightListening.usesTinyAsr,
+           SettingsStore.shared.listening == .allternit || SpeechPacks.shared.paths(.current) != nil { return false }
+        return SFSpeechRecognizer.authorizationStatus() == .notDetermined
     }
 
     /// Runs the TCC speech request off the main actor. TCC invokes the
@@ -204,6 +296,10 @@ final class DictationController: ObservableObject {
             return false
         }
 
+        return await requestMicrophone()
+    }
+
+    private func requestMicrophone() async -> Bool {
         // iOS 17+ async permission API (AVAudioSession's is deprecated).
         guard await AVAudioApplication.requestRecordPermission() else {
             errorMessage = "Microphone access is off. Enable it in Settings to dictate messages."
@@ -213,6 +309,63 @@ final class DictationController: ObservableObject {
     }
 
     // MARK: - Capture
+
+    /// Dictation on TinyASR. Throws before the mic opens when the pack can't be loaded.
+    private func startLive(_ paths: TinyAsrPaths, keepForRetry: Bool, generation mine: Int) async throws {
+        let live = TinyAsrDictation(
+            onText: { [weak self] text in
+                Task { @MainActor in
+                    guard let self, self.generation == mine, !self.isFinishing, self.transcript != text else { return }
+                    self.transcript = text
+                    self.scheduleSilenceStop()
+                }
+            },
+            onError: { [weak self] error in
+                Task { @MainActor in
+                    guard let self, self.generation == mine else { return }
+                    self.liveFailed(error)
+                }
+            })
+        try await live.open(paths)
+        guard mine == generation else { return live.cancel() }
+
+        do {
+            let audioSession = AVAudioSession.sharedInstance()
+            try audioSession.setCategory(.record, mode: .measurement, options: .duckOthers)
+            try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
+            let engine = AVAudioEngine()
+            audioEngine = engine
+            recording = keepForRetry ? DraftRecording(engine.inputNode.outputFormat(forBus: 0)) : nil
+            Self.installCaptureTap(on: engine.inputNode, live: live, recording: recording)
+            engine.prepare()
+            try engine.start()
+        } catch {
+            // The microphone's problem, not the recognizer's: Apple's would meet it too.
+            teardown()
+            errorMessage = "Couldn't start dictation: \(error.localizedDescription)"
+            return
+        }
+        self.live = live
+        livePackId = paths.packId
+        packRemoval = SpeechPacks.shared.willRemove.sink { [weak self] packId in
+            guard let self, self.livePackId == packId else { return }
+            Task { await self.finish() }
+        }
+        languages = Self.switchable()
+        isRecording = true
+        scheduleSilenceStop()
+    }
+
+    private func liveFailed(_ error: Error) {
+        // "Retry locally" runs Apple's recognizer, so offer it only where that is allowed.
+        if SettingsStore.shared.listening == .automatic, let clip = recording?.take() {
+            language = speechRecognizer?.locale.identifier
+            failed = clip
+            canRetry = true
+        }
+        errorMessage = "Dictation failed: \(error.localizedDescription)"
+        teardown()
+    }
 
     private func beginRecording(using speechRecognizer: SFSpeechRecognizer, keepForRetry: Bool) throws {
         recognitionTask?.cancel()
@@ -265,6 +418,16 @@ final class DictationController: ObservableObject {
             recording?.append(buffer)
             requestBox.value.append(buffer)
             // Live mode's speaker look follows the mic.
+            VoiceLevels.shared.pushMic(buffer)
+        }
+    }
+
+    nonisolated private static func installCaptureTap(
+        on inputNode: AVAudioInputNode, live: TinyAsrDictation, recording: DraftRecording?
+    ) {
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputNode.outputFormat(forBus: 0)) { @Sendable buffer, _ in
+            recording?.append(buffer)
+            live.append(buffer)
             VoiceLevels.shared.pushMic(buffer)
         }
     }
@@ -323,7 +486,7 @@ final class DictationController: ObservableObject {
         silenceTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: Self.silenceTimeoutNs)
             guard let self, !Task.isCancelled else { return }
-            self.teardown()
+            if self.live != nil { await self.finish() } else { self.teardown() }
         }
     }
 }
