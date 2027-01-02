@@ -1,11 +1,17 @@
 //! Model pack management: manifests with pinned sha256, atomic resumable
-//! downloads, and tar.bz2 extraction.
+//! downloads, tar.bz2 extraction and gzip unpacking.
 //!
 //! Packs live under `~/.allternit/models/voice/<pack>/` and download on
 //! first use. The base URL is configurable via `ALLTERNIT_VOICE_MODEL_BASE`
 //! (default: our mirror at runtime.allternit.com, falling back to the
 //! upstream URLs); hashes are pinned here
-//! in code and verified before a file is considered usable.
+//! in code (TinyASR's in `contracts/speech/catalog.json`) and verified before
+//! a file is considered usable.
+//!
+//! Moonshine is being replaced by TinyASR as the `light` recogniser. Until the
+//! catalog says so, `small` holds Moonshine. After that it does not, and an
+//! installed copy stays in use until the English TinyASR pack is verified and
+//! loads (`remove_replaced_moonshine`), so an offline machine keeps listening.
 
 use allternit_model_source::VerificationState;
 use serde::Serialize;
@@ -13,7 +19,7 @@ use sha2::Digest;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tokio::sync::{Mutex, RwLock};
 use tracing::{info, warn};
 
@@ -21,12 +27,15 @@ use tracing::{info, warn};
 const DEFAULT_BASE_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download";
 
 /// Our own mirror (R2 bucket `allternit-runtime`), tried first. Files sit
-/// flat under it by file name; see `scripts/mirror-voice-packs.sh`.
+/// flat under it by file name, except the gzip (TinyASR) files, which sit at
+/// their full asset path; see `scripts/mirror-voice-packs.sh`.
 const MIRROR_BASE_URL: &str = "https://runtime.allternit.com/voice-packs/v1";
 
 /// One downloadable file of a pack. `asset` is the release-asset path
 /// (`<tag>/<file name>`) appended to the base URL. Archives (`.tar.bz2`)
-/// are extracted into the pack directory after verification.
+/// are extracted into the pack directory after verification; a `.gz` file is
+/// unpacked to its name without `.gz`.
+#[derive(Clone, Copy)]
 pub struct PackFile {
     pub asset: &'static str,
     pub sha256: &'static str,
@@ -39,45 +48,65 @@ pub struct PackFile {
 }
 
 /// A named model pack.
+#[derive(Clone, Copy)]
 pub struct Pack {
     pub name: &'static str,
+    /// Directory under the model root.
+    pub dir: &'static str,
     pub description: &'static str,
     pub files: &'static [PackFile],
+    /// A pack this one cannot run without. It is installed along with it.
+    pub requires: Option<&'static str>,
 }
+
+const SILERO: PackFile = PackFile {
+    asset: "asr-models/silero_vad.onnx",
+    sha256: "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+    size: 643_854,
+    upstream: None,
+};
+const MOONSHINE: PackFile = PackFile {
+    asset: "asr-models/sherpa-onnx-moonshine-tiny-en-quantized-2026-02-27.tar.bz2",
+    sha256: "9ec31b342d8fa3240c3b81b8f82e1cf7e3ac467c93ca5a999b741d5887164f8d",
+    size: 29_858_559,
+    upstream: None,
+};
+/// Smart Turn v3.2 end-of-turn model (BSD-2-Clause), used by the voice session
+/// layer, not by the HTTP STT/TTS routes.
+const SMART_TURN: PackFile = PackFile {
+    asset: "smart-turn/smart-turn-v3.2-cpu.onnx",
+    sha256: "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f",
+    size: 8_679_182,
+    upstream: Some(
+        "https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/f766f81d3cfdf7737ac64aad813d91bbfd56bf93/smart-turn-v3.2-cpu.onnx",
+    ),
+};
+
+const SMALL_DIR: &str = "small";
+/// Holds Moonshine alone once `light` is TinyASR. Same directory as `small`,
+/// so an installed copy is found and never downloaded twice.
+pub const MOONSHINE_PACK: &str = "moonshine";
+/// What every TinyASR language pack needs (TinyASR's own Silero VAD, which is
+/// not the file of the same name in `small`).
+pub const TINYASR_BASE_PACK: &str = "tinyasr-base";
+/// The spoken-language detector behind `language=auto`.
+pub const TINYASR_LID_PACK: &str = "tinyasr-lid";
+const TINYASR_PREFIX: &str = "tinyasr-";
 
 /// sha256 hashes are pinned after downloading from the upstream k2-fsa
 /// sherpa-onnx releases and verifying size + decodability.
-pub const PACKS: &[Pack] = &[
+const PACKS: &[Pack] = &[
     Pack {
         name: "small",
+        dir: SMALL_DIR,
         description: "Silero VAD + Moonshine tiny EN (quantized) + Smart Turn v3.2",
-        files: &[
-            PackFile {
-                asset: "asr-models/silero_vad.onnx",
-                sha256: "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
-                size: 643_854,
-                upstream: None,
-            },
-            PackFile {
-                asset: "asr-models/sherpa-onnx-moonshine-tiny-en-quantized-2026-02-27.tar.bz2",
-                sha256: "9ec31b342d8fa3240c3b81b8f82e1cf7e3ac467c93ca5a999b741d5887164f8d",
-                size: 29_858_559,
-                upstream: None,
-            },
-            PackFile {
-                // Smart Turn v3.2 end-of-turn model (BSD-2-Clause), used by
-                // the voice session layer, not by the HTTP STT/TTS routes.
-                asset: "smart-turn/smart-turn-v3.2-cpu.onnx",
-                sha256: "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f",
-                size: 8_679_182,
-                upstream: Some(
-                    "https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/f766f81d3cfdf7737ac64aad813d91bbfd56bf93/smart-turn-v3.2-cpu.onnx",
-                ),
-            },
-        ],
+        files: &[SILERO, MOONSHINE, SMART_TURN],
+        requires: None,
     },
     Pack {
         name: "tts",
+        dir: "tts",
+        requires: None,
         description: "Kokoro-82M v1.0 fp32 (Apache-2.0), run by the allternit-tts program",
         files: &[PackFile {
             asset: "tts-models/kokoro-multi-lang-v1_0.tar.bz2",
@@ -88,6 +117,8 @@ pub const PACKS: &[Pack] = &[
     },
     Pack {
         name: "voices",
+        dir: "voices",
+        requires: None,
         description: "Pocket TTS (Kyutai, CC-BY-4.0) ONNX int8 for custom voices with consent on file",
         files: &[
             PackFile {
@@ -142,6 +173,8 @@ pub const PACKS: &[Pack] = &[
     },
     Pack {
         name: "accurate",
+        dir: "accurate",
+        requires: None,
         description: "Parakeet TDT 0.6B v3 int8 (NVIDIA NeMo transducer, CC-BY-4.0)",
         files: &[PackFile {
             asset: "asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
@@ -151,6 +184,92 @@ pub const PACKS: &[Pack] = &[
         }],
     },
 ];
+
+/// Replaces `small` in [`PACKS`] once `light` is TinyASR.
+const SMALL_WITHOUT_MOONSHINE: &[Pack] = &[
+    Pack {
+        name: "small",
+        dir: SMALL_DIR,
+        description: "Silero VAD + Smart Turn v3.2",
+        files: &[SILERO, SMART_TURN],
+        requires: None,
+    },
+    Pack {
+        name: MOONSHINE_PACK,
+        dir: SMALL_DIR,
+        description: "Moonshine tiny EN (quantized), the recogniser TinyASR replaces",
+        files: &[MOONSHINE],
+        requires: None,
+    },
+];
+
+/// The TinyASR packs, from the speech catalog. Built once per process, so the
+/// leaked names and URLs are bounded.
+fn tinyasr_packs() -> &'static [Pack] {
+    static TINYASR: OnceLock<Vec<Pack>> = OnceLock::new();
+    TINYASR.get_or_init(|| {
+        let asr = &crate::speech::catalog().local_stt.tinyasr;
+        let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+        let file = |f: &'static crate::speech::ModelFile| PackFile {
+            asset: leak(asr.asset(f)),
+            sha256: f.sha256.as_str(),
+            size: f.bytes,
+            upstream: Some(leak(asr.upstream(f))),
+        };
+        let pack = |name, description, files: Vec<PackFile>, requires| Pack {
+            name,
+            dir: name,
+            description,
+            files: Box::leak(files.into_boxed_slice()),
+            requires,
+        };
+        let mut packs = vec![
+            pack(
+                TINYASR_BASE_PACK,
+                "TinyASR voice detection (Silero, MIT)",
+                asr.base.iter().map(file).collect(),
+                None,
+            ),
+            pack(
+                TINYASR_LID_PACK,
+                "TinyASR spoken-language detection (Apache-2.0)",
+                vec![file(&asr.tinylid.model)],
+                Some(TINYASR_BASE_PACK),
+            ),
+        ];
+        packs.extend(asr.packs.iter().map(|p| {
+            pack(
+                leak(format!("{TINYASR_PREFIX}{}", p.id)),
+                leak(format!("TinyASR (Apache-2.0): {}", p.languages.join(", "))),
+                vec![file(&p.model)],
+                Some(TINYASR_BASE_PACK),
+            )
+        }));
+        packs
+    })
+}
+
+/// The pack name for a TinyASR language pack id of the catalog.
+pub fn tinyasr_pack_name(id: &str) -> Option<&'static str> {
+    tinyasr_packs()
+        .iter()
+        .map(|p| p.name)
+        .find(|name| name.strip_prefix(TINYASR_PREFIX) == Some(id))
+}
+
+/// Every pack, by what the `light` recogniser is.
+fn pack_table(light_is_tinyasr: bool) -> &'static [Pack] {
+    static TABLES: [OnceLock<Vec<Pack>>; 2] = [OnceLock::new(), OnceLock::new()];
+    TABLES[usize::from(light_is_tinyasr)].get_or_init(|| {
+        let (small, rest) = PACKS.split_at(1);
+        let small = if light_is_tinyasr {
+            SMALL_WITHOUT_MOONSHINE
+        } else {
+            small
+        };
+        [small, rest, tinyasr_packs()].concat()
+    })
+}
 
 /// Top-level directories the archives extract to (inside the pack dir).
 /// Engines look for model files only inside their own component dir, so
@@ -183,7 +302,9 @@ pub fn inference_lock() -> std::sync::MutexGuard<'static, ()> {
 }
 
 pub fn pack(name: &str) -> Option<&'static Pack> {
-    PACKS.iter().find(|p| p.name == name)
+    let light = crate::speech::local_stt_model("light");
+    let mut packs = pack_table(light == Some("tinyasr")).iter();
+    packs.find(|p| p.name == name)
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -202,24 +323,14 @@ pub struct PackStatus {
     /// 0..1 across all files of the pack; `None` when not downloading.
     pub pct: Option<f32>,
     pub error: Option<String>,
+    /// On-disk size once ready.
     pub size_bytes: Option<u64>,
+    /// What installing the pack downloads, including a pack it requires.
+    pub download_bytes: u64,
     /// How the pack's files were checked (contract `VerificationState`):
     /// `pinned` once ready, since every file matched the sha256 pinned in
     /// this file before it was moved into place. `None` until then.
     pub verification_state: Option<VerificationState>,
-}
-
-impl PackStatus {
-    fn missing(name: &str) -> Self {
-        Self {
-            name: name.to_string(),
-            state: PackStateKind::Missing,
-            pct: None,
-            error: None,
-            size_bytes: None,
-            verification_state: None,
-        }
-    }
 }
 
 impl Default for PackManager {
@@ -235,6 +346,9 @@ pub struct PackManager {
     root: PathBuf,
     base: String,
     custom_base: bool,
+    /// Whether the `light` recogniser is TinyASR (else Moonshine).
+    light_is_tinyasr: bool,
+    packs: &'static [Pack],
     client: reqwest::Client,
     statuses: Arc<RwLock<BTreeMap<String, PackStatus>>>,
     locks: Arc<Mutex<BTreeMap<String, Arc<Mutex<()>>>>>,
@@ -247,11 +361,24 @@ impl PackManager {
 
     /// Manager rooted at an explicit directory (tests, bench).
     pub fn with_root(root: PathBuf) -> Self {
-        let custom = std::env::var("ALLTERNIT_VOICE_MODEL_BASE")
-            .ok()
+        let light = crate::speech::local_stt_model("light");
+        Self::with_options(
+            root,
+            std::env::var("ALLTERNIT_VOICE_MODEL_BASE").ok(),
+            light == Some("tinyasr"),
+        )
+    }
+
+    /// Manager with an explicit download base (`None`: our mirror, then
+    /// upstream) and `light` recogniser, instead of the environment's and the
+    /// catalog's.
+    pub fn with_options(root: PathBuf, base: Option<String>, light_is_tinyasr: bool) -> Self {
+        let custom = base
             .map(|b| b.trim().trim_end_matches('/').to_string())
             .filter(|b| !b.is_empty());
         Self {
+            light_is_tinyasr,
+            packs: pack_table(light_is_tinyasr),
             root,
             custom_base: custom.is_some(),
             base: custom.unwrap_or_else(|| DEFAULT_BASE_URL.to_string()),
@@ -268,48 +395,168 @@ impl PackManager {
         self.root.clone()
     }
 
-    pub fn pack_dir(&self, name: &str) -> PathBuf {
-        self.root.join(name)
+    pub fn pack(&self, name: &str) -> Option<&'static Pack> {
+        self.packs.iter().find(|p| p.name == name)
     }
 
-    /// Live status of all known packs (never triggers downloads).
+    pub fn pack_dir(&self, name: &str) -> PathBuf {
+        self.root.join(self.pack(name).map_or(name, |p| p.dir))
+    }
+
+    pub fn light_is_tinyasr(&self) -> bool {
+        self.light_is_tinyasr
+    }
+
+    /// Bytes installing `name` downloads, including a pack it requires.
+    pub fn download_bytes(&self, name: &str) -> Option<u64> {
+        let own = |p: &Pack| p.files.iter().map(|f| f.size).sum::<u64>();
+        let p = self.pack(name)?;
+        let required = p.requires.and_then(|r| self.pack(r)).map_or(0, own);
+        Some(own(p) + required)
+    }
+
+    fn new_status(&self, p: &Pack, state: PackStateKind) -> PackStatus {
+        let ready = state == PackStateKind::Ready;
+        PackStatus {
+            name: p.name.to_string(),
+            state,
+            pct: None,
+            error: None,
+            size_bytes: ready.then(|| dir_size(&self.pack_dir(p.name))),
+            download_bytes: self.download_bytes(p.name).unwrap_or(0),
+            verification_state: ready.then_some(VerificationState::Pinned),
+        }
+    }
+
+    /// Live status of the packs (never triggers downloads). The optional ones
+    /// (TinyASR's languages, a replaced Moonshine) are listed once they are
+    /// installed, downloading or failed; `GET /v1/speech/catalog` has them all.
     pub async fn statuses(&self) -> Vec<PackStatus> {
         let mut out = Vec::new();
-        let statuses = self.statuses.read().await;
-        for p in PACKS {
-            out.push(statuses.get(p.name).cloned().unwrap_or_else(|| {
-                if self.is_installed(p.name) {
-                    PackStatus {
-                        name: p.name.to_string(),
-                        state: PackStateKind::Ready,
-                        pct: None,
-                        error: None,
-                        size_bytes: Some(dir_size(&self.pack_dir(p.name))),
-                        verification_state: Some(VerificationState::Pinned),
-                    }
-                } else {
-                    PackStatus::missing(p.name)
-                }
-            }));
+        for p in self.packs {
+            let optional = p.name.starts_with(TINYASR_PREFIX) || p.name == MOONSHINE_PACK;
+            let status = self.status_of(p).await;
+            if !optional || status.state != PackStateKind::Missing {
+                out.push(status);
+            }
         }
         out
     }
 
-    /// Cheap on-disk check (no hashing): every plain file is present and
-    /// every archive has its extraction marker. Hashes were verified before
-    /// the files were moved into place.
+    /// Live status of one pack, listed by `statuses` or not.
+    pub async fn status(&self, name: &str) -> Option<PackStatus> {
+        Some(self.status_of(self.pack(name)?).await)
+    }
+
+    async fn status_of(&self, p: &Pack) -> PackStatus {
+        let recorded = self.statuses.read().await.get(p.name).cloned();
+        // A recorded "ready" still has to be true on disk: Moonshine's files
+        // can be removed after it was set.
+        let stale = |s: &PackStatus| s.state == PackStateKind::Ready && !self.is_installed(p.name);
+        match recorded {
+            Some(s) if !stale(&s) => s,
+            _ if self.is_installed(p.name) => self.new_status(p, PackStateKind::Ready),
+            _ => self.new_status(p, PackStateKind::Missing),
+        }
+    }
+
+    /// Cheap on-disk check (no hashing): every plain file is present, every
+    /// archive and gzip file has its marker, and so does the pack this one
+    /// requires. Hashes were verified before the files were moved into place.
     pub fn is_installed(&self, name: &str) -> bool {
-        let Some(p) = pack(name) else {
+        let Some(p) = self.pack(name) else {
             return false;
         };
         let dir = self.pack_dir(name);
-        p.files.iter().all(|f| {
-            if is_archive(f) {
-                extraction_marker(&dir, f).is_file()
-            } else {
-                dir.join(file_name(f)).is_file()
+        p.requires.is_none_or(|r| self.is_installed(r))
+            && p.files.iter().all(|f| {
+                if is_archive(f) {
+                    extraction_marker(&dir, f).is_file()
+                } else if is_gzip(f) {
+                    gzip_installed(&dir, f)
+                } else {
+                    dir.join(file_name(f)).is_file()
+                }
+            })
+    }
+
+    /// The TinyASR language packs on disk, in catalog order.
+    pub fn installed_tinyasr(&self) -> Vec<&'static crate::speech::TinyAsrPack> {
+        let packs = &crate::speech::catalog().local_stt.tinyasr.packs;
+        packs
+            .iter()
+            .filter(|p| self.is_installed(&format!("{TINYASR_PREFIX}{}", p.id)))
+            .collect()
+    }
+
+    /// A usable Moonshine from this or an earlier version is on disk.
+    pub fn moonshine_installed(&self) -> bool {
+        let dir = self.root.join(SMALL_DIR);
+        extraction_marker(&dir, &MOONSHINE).is_file() && dir.join(MOONSHINE_DIR).is_dir()
+    }
+
+    /// The TinyASR pack that recognises English.
+    pub fn tinyasr_english_pack() -> Option<&'static str> {
+        let (pack, _) = crate::speech::catalog().local_stt.tinyasr.resolve("en")?;
+        tinyasr_pack_name(&pack.id)
+    }
+
+    /// Delete the Moonshine files this service installed, now that TinyASR does
+    /// their job. Does nothing unless `light` is TinyASR and its English pack is
+    /// verified on disk, so there is always a recogniser left. Returns whether
+    /// Moonshine was removed.
+    pub fn remove_replaced_moonshine(&self) -> bool {
+        let replaced = self.light_is_tinyasr
+            && Self::tinyasr_english_pack().is_some_and(|name| self.is_installed(name));
+        if !replaced {
+            return false;
+        }
+        let dir = self.root.join(SMALL_DIR);
+        let marker = extraction_marker(&dir, &MOONSHINE);
+        // Renamed first, so a half-deleted model is never taken for a usable one.
+        let doomed = dir.join(".moonshine-replaced");
+        let _ = std::fs::remove_dir_all(&doomed);
+        let _ = std::fs::remove_file(dir.join(format!("{}.part", file_name(&MOONSHINE))));
+        // Without our marker the directory is not something we installed.
+        if !marker.is_file() {
+            return false;
+        }
+        let model = dir.join(MOONSHINE_DIR);
+        if model.exists() {
+            if let Err(e) = std::fs::rename(&model, &doomed) {
+                warn!("replaced Moonshine files left in place: {e}");
+                return false;
             }
-        })
+        }
+        if let Err(e) = std::fs::remove_file(&marker) {
+            warn!("Moonshine marker not removed: {e}");
+        }
+        if let Err(e) = std::fs::remove_dir_all(&doomed) {
+            warn!("replaced Moonshine files not fully removed: {e}");
+        }
+        info!("removed Moonshine: TinyASR has replaced it");
+        true
+    }
+
+    /// Start installing a pack unless it is installed or already downloading.
+    /// Needs a tokio runtime context; without one it does nothing.
+    pub fn download_in_background(&self, name: &str) {
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        if self.is_installed(name) {
+            return;
+        }
+        let (packs, name) = (self.clone(), name.to_string());
+        runtime.spawn(async move {
+            let status = packs.status(&name).await;
+            if status.is_some_and(|s| s.state == PackStateKind::Downloading) {
+                return;
+            }
+            if let Err(e) = packs.ensure(&name).await {
+                warn!("pack {name} download failed: {e}");
+            }
+        });
     }
 
     async fn set_status(&self, status: PackStatus) {
@@ -331,67 +578,99 @@ impl PackManager {
             .block_on(self.ensure(name))
     }
 
-    /// Ensure a pack is fully downloaded, verified, and extracted.
+    /// Ensure a pack, and the one it requires, is fully downloaded, verified,
+    /// and extracted.
     pub async fn ensure(&self, name: &str) -> Result<PathBuf, String> {
-        let p = pack(name).ok_or_else(|| format!("unknown pack: {name}"))?;
-        let lock = {
-            let mut locks = self.locks.lock().await;
-            locks
-                .entry(name.to_string())
-                .or_insert_with(|| Arc::new(Mutex::new(())))
-                .clone()
-        };
+        let p = self
+            .pack(name)
+            .ok_or_else(|| format!("unknown pack: {name}"))?;
+        let lock = self.lock_for(name).await;
         let _guard = lock.lock().await;
 
-        let dir = self.pack_dir(name);
+        let mut result = Ok(());
+        if let Some(required) = p.requires.and_then(|r| self.pack(r)) {
+            if !self.is_installed(required.name) {
+                self.set_status(PackStatus {
+                    pct: Some(0.0),
+                    ..self.new_status(p, PackStateKind::Downloading)
+                })
+                .await;
+            }
+            let lock = self.lock_for(required.name).await;
+            let _guard = lock.lock().await;
+            result = self.ensure_files(required).await;
+        }
+        if result.is_ok() {
+            result = self.ensure_files(p).await;
+        } else {
+            self.set_error(p, &result).await;
+        }
+        result.map(|()| self.pack_dir(name))
+    }
+
+    async fn lock_for(&self, name: &str) -> Arc<Mutex<()>> {
+        let mut locks = self.locks.lock().await;
+        locks.entry(name.to_string()).or_default().clone()
+    }
+
+    async fn set_error(&self, p: &Pack, result: &Result<(), String>) {
+        self.set_status(PackStatus {
+            error: result.as_ref().err().cloned(),
+            ..self.new_status(p, PackStateKind::Error)
+        })
+        .await;
+    }
+
+    /// The pack's own files. The caller holds the pack's lock.
+    async fn ensure_files(&self, p: &Pack) -> Result<(), String> {
+        let dir = self.pack_dir(p.name);
         tokio::fs::create_dir_all(&dir)
             .await
             .map_err(|e| format!("create pack dir: {e}"))?;
-
         for file in p.files {
-            if let Err(e) = self.ensure_file(&dir, file).await {
-                warn!("voice pack {name}: {e}");
-                self.set_status(PackStatus {
-                    name: name.to_string(),
-                    state: PackStateKind::Error,
-                    pct: None,
-                    error: Some(e.clone()),
-                    size_bytes: None,
-                    verification_state: None,
-                })
-                .await;
-                return Err(e);
+            if let Err(e) = self.ensure_file(p, &dir, file).await {
+                warn!("voice pack {}: {e}", p.name);
+                let result = Err(e);
+                self.set_error(p, &result).await;
+                return result;
             }
         }
-        self.set_status(PackStatus {
-            name: name.to_string(),
-            state: PackStateKind::Ready,
-            pct: None,
-            error: None,
-            size_bytes: Some(dir_size(&dir)),
-            verification_state: Some(VerificationState::Pinned),
-        })
-        .await;
-        Ok(dir)
+        self.set_status(self.new_status(p, PackStateKind::Ready))
+            .await;
+        Ok(())
     }
 
-    async fn ensure_file(&self, dir: &Path, file: &PackFile) -> Result<(), String> {
+    async fn ensure_file(&self, p: &Pack, dir: &Path, file: &PackFile) -> Result<(), String> {
         let final_path = dir.join(file_name(file));
-        if final_path.is_file() && sha256_file(&final_path).await? == file.sha256 {
-            return Ok(()); // already downloaded (single file, e.g. VAD)
-        }
-        if is_archive(file) {
-            // Verify extracted contents instead of the (deleted) archive.
-            if extraction_marker(dir, file).is_file() {
+        // Archives and gzip files are checked by marker: what was verified (the
+        // compressed file) is gone.
+        if is_gzip(file) {
+            if gzip_installed(dir, file) {
                 return Ok(());
             }
+        } else if final_path.is_file() && sha256_file(&final_path).await? == file.sha256 {
+            return Ok(()); // already downloaded (single file, e.g. VAD)
+        }
+        if is_archive(file) && extraction_marker(dir, file).is_file() {
+            return Ok(());
         }
 
         let urls = candidate_urls(file, self.custom_base.then_some(self.base.as_str()));
         let part_path = dir.join(format!("{}.part", file_name(file)));
+        // Fully downloaded before, but not unpacked: finish without the network.
+        let waiting = tokio::fs::metadata(&part_path).await.map(|m| m.len());
+        if waiting.is_ok_and(|len| len == file.size) {
+            match self.finish_file(&part_path, &final_path, dir, file).await {
+                Ok(()) => return Ok(()),
+                Err(e) => warn!("voice pack {}: {e}; downloading again", p.name),
+            }
+        }
         let mut last_err = String::new();
         for (i, url) in urls.iter().enumerate() {
-            match self.download(url, &part_path, &final_path, dir, file).await {
+            match self
+                .download(url, &part_path, &final_path, dir, p, file)
+                .await
+            {
                 Ok(()) => return Ok(()),
                 Err(e) => {
                     // A hash-mismatching mirror copy was already deleted.
@@ -411,6 +690,7 @@ impl PackManager {
         part_path: &Path,
         final_path: &Path,
         dir: &Path,
+        p: &Pack,
         file: &PackFile,
     ) -> Result<(), String> {
         // Resume: keep any existing `.part` and continue from its size when
@@ -439,9 +719,7 @@ impl PackManager {
         }
         let mut file_handle;
         let mut downloaded = existing;
-        let mut total = response.content_length().unwrap_or(0);
         if status == reqwest::StatusCode::PARTIAL_CONTENT {
-            total += existing;
             file_handle = tokio::fs::OpenOptions::new()
                 .append(true)
                 .open(part_path)
@@ -457,7 +735,7 @@ impl PackManager {
                 .map_err(|e| format!("create partial: {e}"))?;
         }
 
-        self.set_status_downloading(downloaded, total, file).await;
+        self.set_status_downloading(p, downloaded, file).await;
 
         use futures_util::StreamExt;
         let mut stream = response.bytes_stream();
@@ -467,7 +745,7 @@ impl PackManager {
                 .await
                 .map_err(|e| format!("write partial: {e}"))?;
             downloaded += chunk.len() as u64;
-            self.set_status_downloading(downloaded, total, file).await;
+            self.set_status_downloading(p, downloaded, file).await;
         }
         tokio::io::AsyncWriteExt::flush(&mut file_handle)
             .await
@@ -476,8 +754,8 @@ impl PackManager {
         self.finish_file(part_path, final_path, dir, file).await
     }
 
-    /// Verify a fully-downloaded `.part`, then extract it (archives) or
-    /// rename it into place (plain files).
+    /// Verify a fully-downloaded `.part`, then extract it (archives), unpack it
+    /// (gzip) or rename it into place (plain files).
     async fn finish_file(
         &self,
         part_path: &Path,
@@ -523,6 +801,21 @@ impl PackManager {
                 .await
                 .map_err(|e| format!("write marker: {e}"))?;
             info!("extracted {} into {}", file.asset, dir.display());
+        } else if is_gzip(file) {
+            let (gz, to) = (part_path.to_path_buf(), dir.join(unpacked_name(file)));
+            tokio::task::spawn_blocking(move || gunzip(&gz, &to))
+                .await
+                .map_err(|e| format!("unpack task: {e}"))??;
+            // The marker names what was unpacked, so a new revision of the same
+            // file name is downloaded again.
+            tokio::fs::write(extraction_marker(dir, file), file.sha256)
+                .await
+                .map_err(|e| format!("write marker: {e}"))?;
+            // Installed from here on; a leftover only costs space.
+            if let Err(e) = tokio::fs::remove_file(part_path).await {
+                warn!("remove {}: {e}", part_path.display());
+            }
+            info!("unpacked {} into {}", file.asset, dir.display());
         } else {
             tokio::fs::rename(part_path, final_path)
                 .await
@@ -533,25 +826,18 @@ impl PackManager {
 
     /// Progress across the whole pack: finished files + bytes of this one,
     /// over the pinned pack size.
-    async fn set_status_downloading(&self, done: u64, _total_hint: u64, file: &PackFile) {
-        let name = pack_name_of(file);
-        let pct = pack(name).and_then(|p| {
-            let total: u64 = p.files.iter().map(|f| f.size).sum();
-            let before: u64 = p
-                .files
-                .iter()
-                .take_while(|f| f.asset != file.asset)
-                .map(|f| f.size)
-                .sum();
-            (total > 0).then(|| ((before + done) as f32 / total as f32).clamp(0.0, 1.0))
-        });
+    async fn set_status_downloading(&self, p: &Pack, done: u64, file: &PackFile) {
+        let total: u64 = p.files.iter().map(|f| f.size).sum();
+        let before: u64 = p
+            .files
+            .iter()
+            .take_while(|f| f.asset != file.asset)
+            .map(|f| f.size)
+            .sum();
+        let pct = (total > 0).then(|| ((before + done) as f32 / total as f32).clamp(0.0, 1.0));
         self.set_status(PackStatus {
-            name: name.to_string(),
-            state: PackStateKind::Downloading,
             pct,
-            error: None,
-            size_bytes: None,
-            verification_state: None,
+            ..self.new_status(p, PackStateKind::Downloading)
         })
         .await;
     }
@@ -561,7 +847,8 @@ static MIRROR_FALLBACK_LOGGED: AtomicBool = AtomicBool::new(false);
 
 /// Source URLs for a file, in the order to try them. A custom base
 /// (`ALLTERNIT_VOICE_MODEL_BASE`) is used alone at `<base>/<asset>`;
-/// otherwise our mirror (flat file name) first, then the upstream URL.
+/// otherwise our mirror first (flat file name; the full asset path for gzip
+/// files, whose names repeat ours), then the upstream URL.
 fn candidate_urls(file: &PackFile, custom_base: Option<&str>) -> Vec<String> {
     if let Some(base) = custom_base {
         return vec![format!("{base}/{}", file.asset)];
@@ -570,7 +857,12 @@ fn candidate_urls(file: &PackFile, custom_base: Option<&str>) -> Vec<String> {
         Some(full) => full.to_string(),
         None => format!("{DEFAULT_BASE_URL}/{}", file.asset),
     };
-    vec![format!("{MIRROR_BASE_URL}/{}", file_name(file)), upstream]
+    let mirrored = if is_gzip(file) {
+        file.asset
+    } else {
+        file_name(file)
+    };
+    vec![format!("{MIRROR_BASE_URL}/{mirrored}"), upstream]
 }
 
 fn model_root() -> PathBuf {
@@ -592,13 +884,21 @@ fn is_archive(file: &PackFile) -> bool {
     file.asset.ends_with(".tar.bz2")
 }
 
-/// Which pack a file belongs to (manifest lookup by asset path).
-fn pack_name_of(file: &PackFile) -> &'static str {
-    PACKS
-        .iter()
-        .find(|p| p.files.iter().any(|f| f.asset == file.asset))
-        .map(|p| p.name)
-        .unwrap_or("unknown")
+fn is_gzip(file: &PackFile) -> bool {
+    file.asset.ends_with(".gz")
+}
+
+/// The name a file has once unpacked.
+fn unpacked_name(file: &PackFile) -> &str {
+    let name = file_name(file);
+    name.strip_suffix(".gz").unwrap_or(name)
+}
+
+/// The unpacked file is there and its marker names this exact download.
+fn gzip_installed(dir: &Path, file: &PackFile) -> bool {
+    dir.join(unpacked_name(file)).is_file()
+        && std::fs::read_to_string(extraction_marker(dir, file))
+            .is_ok_and(|sha| sha.trim() == file.sha256)
 }
 
 fn extraction_marker(dir: &Path, file: &PackFile) -> PathBuf {
@@ -642,6 +942,25 @@ fn extract_tar_bz2(archive: &Path, dest: &Path) -> Result<(), String> {
     tar::Archive::new(bz)
         .unpack(dest)
         .map_err(|e| format!("unpack {}: {e}", dest.display()))
+}
+
+/// Stream-decompress `gz` to `<to>.part`, then rename it to `to`. Blocking.
+fn gunzip(gz: &Path, to: &Path) -> Result<(), String> {
+    let mut part = to.as_os_str().to_owned();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    let unpack = || -> std::io::Result<()> {
+        let input = std::io::BufReader::new(std::fs::File::open(gz)?);
+        let mut output = std::fs::File::create(&part)?;
+        std::io::copy(&mut flate2::bufread::GzDecoder::new(input), &mut output)?;
+        output.sync_all()?;
+        drop(output);
+        std::fs::rename(&part, to)
+    };
+    unpack().map_err(|e| {
+        let _ = std::fs::remove_file(&part);
+        format!("unpack {}: {e}", to.display())
+    })
 }
 
 /// Move the extracted top-level entries (e.g. `kokoro-int8-en-v0_19/`) into
@@ -719,9 +1038,38 @@ pub fn find_file(dir: &Path, suffixes: &[&str]) -> Option<PathBuf> {
     None
 }
 
+/// On-disk stand-ins for installed packs (no real models).
+#[cfg(test)]
+pub(crate) fn fake_install(m: &PackManager, name: &str) {
+    let dir = m.pack_dir(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in m.pack(name).unwrap().files {
+        std::fs::write(dir.join(unpacked_name(f)), b"model").unwrap();
+        std::fs::write(extraction_marker(&dir, f), f.sha256).unwrap();
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn fake_moonshine(root: &Path) {
+    let dir = root.join(SMALL_DIR);
+    std::fs::create_dir_all(dir.join(MOONSHINE_DIR)).unwrap();
+    std::fs::write(dir.join(MOONSHINE_DIR).join("tokens.txt"), b"t").unwrap();
+    std::fs::write(extraction_marker(&dir, &MOONSHINE), b"ok\n").unwrap();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pack(name: &str) -> Option<&'static Pack> {
+        pack_table(false).iter().find(|p| p.name == name)
+    }
+
+    /// Nothing answers here: downloads fail at once and never leave the machine.
+    fn offline(root: &Path, light_is_tinyasr: bool) -> PackManager {
+        let base = Some("http://127.0.0.1:9".to_string());
+        PackManager::with_options(root.to_path_buf(), base, light_is_tinyasr)
+    }
 
     #[test]
     fn urls_default_to_mirror_then_upstream() {
@@ -751,13 +1099,12 @@ mod tests {
 
     #[test]
     fn manifest_hashes_are_hex_and_files_unique() {
-        for p in PACKS {
+        for p in pack_table(false).iter().chain(pack_table(true)) {
             let mut seen = std::collections::HashSet::new();
             for f in p.files {
                 assert_eq!(f.sha256.len(), 64, "sha256 must be 64 hex chars");
                 assert!(f.sha256.chars().all(|c| c.is_ascii_hexdigit()));
                 assert!(seen.insert(f.asset), "duplicate asset {}", f.asset);
-                assert!(pack_name_of(f) == p.name);
             }
         }
     }
@@ -793,7 +1140,7 @@ mod tests {
         let small = pack("small").unwrap();
         // Halfway through Moonshine (2nd file): VAD done + half of it.
         let f = &small.files[1];
-        m.set_status_downloading(f.size / 2, 0, f).await;
+        m.set_status_downloading(small, f.size / 2, f).await;
         let st = m.statuses().await;
         let pct = st.iter().find(|p| p.name == "small").unwrap().pct.unwrap();
         let total = pack_bytes("small") as f32;
@@ -888,5 +1235,170 @@ mod tests {
         let found = find_file(dir.path(), &["tokens.txt"]).unwrap();
         assert!(found.ends_with("tokens.txt"));
         assert!(find_file(dir.path(), &["missing.onnx"]).is_none());
+    }
+
+    #[test]
+    fn tinyasr_files_keep_their_path_on_the_mirror() {
+        // Flat, TinyASR's silero_vad.onnx could be mistaken for ours.
+        let base = pack(TINYASR_BASE_PACK).unwrap();
+        assert_eq!(
+            candidate_urls(&base.files[0], None),
+            vec![
+                "https://runtime.allternit.com/voice-packs/v1/tinyasr/0b8ad96c/silero_vad.onnx.gz",
+                "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/silero_vad.onnx.gz",
+            ]
+        );
+        assert_ne!(
+            pack(TINYASR_BASE_PACK).unwrap().dir,
+            pack("small").unwrap().dir
+        );
+    }
+
+    fn gzip(bytes: &[u8]) -> Vec<u8> {
+        use std::io::Write;
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(bytes).unwrap();
+        gz.finish().unwrap()
+    }
+
+    fn gzip_file(gz: &[u8]) -> PackFile {
+        PackFile {
+            asset: "tinyasr/test/model.tzf.gz",
+            sha256: Box::leak(sha256_bytes(gz).into_boxed_str()),
+            size: gz.len() as u64,
+            upstream: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn downloaded_gzip_is_unpacked_offline_and_marked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let model: Vec<u8> = (0..200_000u32).flat_map(|i| i.to_le_bytes()).collect();
+        let gz = gzip(&model);
+        let file = gzip_file(&gz);
+        let p = Pack {
+            files: &[],
+            ..*pack(TINYASR_BASE_PACK).unwrap()
+        };
+        std::fs::write(dir.join("model.tzf.gz.part"), &gz).unwrap();
+        // An older revision under the same name does not count as installed.
+        std::fs::write(dir.join("model.tzf"), b"old").unwrap();
+        std::fs::write(extraction_marker(dir, &file), "old sha").unwrap();
+        assert!(!gzip_installed(dir, &file));
+
+        offline(dir, false)
+            .ensure_file(&p, dir, &file)
+            .await
+            .unwrap();
+
+        assert_eq!(std::fs::read(dir.join("model.tzf")).unwrap(), model);
+        assert!(gzip_installed(dir, &file));
+        assert!(!dir.join("model.tzf.part").exists());
+        assert!(!dir.join("model.tzf.gz.part").exists());
+    }
+
+    #[tokio::test]
+    async fn gzip_with_wrong_hash_or_cut_short_is_never_installed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let (part, fin) = (dir.join("model.tzf.gz.part"), dir.join("model.tzf.gz"));
+        let gz = gzip(&[7; 50_000]);
+        let m = offline(dir, false);
+
+        let wrong = PackFile {
+            sha256: ABC_WRONG.sha256,
+            ..gzip_file(&gz)
+        };
+        std::fs::write(&part, &gz).unwrap();
+        let err = m.finish_file(&part, &fin, dir, &wrong).await.unwrap_err();
+        assert!(err.contains("sha256 mismatch"), "{err}");
+        assert!(!part.exists());
+
+        // The hash matches but the stream ends early: nothing is left behind.
+        let cut = &gz[..gz.len() / 2];
+        let file = gzip_file(cut);
+        std::fs::write(&part, cut).unwrap();
+        let err = m.finish_file(&part, &fin, dir, &file).await.unwrap_err();
+        assert!(err.contains("unpack"), "{err}");
+        assert!(!dir.join("model.tzf").exists() && !dir.join("model.tzf.part").exists());
+        assert!(!gzip_installed(dir, &file));
+    }
+
+    #[tokio::test]
+    async fn a_language_pack_needs_its_base_and_is_listed_once_installed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = offline(tmp.path(), false);
+        let english = PackManager::tinyasr_english_pack().unwrap();
+        assert_eq!(english, "tinyasr-en-es-it-pt");
+        assert_eq!(m.download_bytes(english), Some(32_201_841 + 1_936_861));
+        assert_eq!(m.statuses().await.len(), 4);
+
+        fake_install(&m, english);
+        assert!(!m.is_installed(english), "the base pack is missing");
+        fake_install(&m, TINYASR_BASE_PACK);
+        assert!(m.is_installed(english));
+        let listed: Vec<String> = m.statuses().await.into_iter().map(|s| s.name).collect();
+        assert!(listed.iter().any(|n| n == english), "{listed:?}");
+        assert!(!listed.iter().any(|n| n == "tinyasr-zh"), "{listed:?}");
+    }
+
+    #[tokio::test]
+    async fn offline_user_keeps_moonshine_until_english_tinyasr_is_verified() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let m = offline(root, true);
+        fake_moonshine(root);
+        let small = root.join("small");
+        std::fs::write(small.join(VAD_FILE), b"vad").unwrap();
+        std::fs::write(small.join("notes.txt"), b"not ours").unwrap();
+        let english = PackManager::tinyasr_english_pack().unwrap();
+
+        // The download fails: Moonshine stays.
+        assert!(m.ensure(english).await.is_err());
+        assert!(!m.remove_replaced_moonshine());
+        // Another language is no replacement for English.
+        fake_install(&m, TINYASR_BASE_PACK);
+        fake_install(&m, "tinyasr-zh");
+        assert!(!m.remove_replaced_moonshine());
+        assert!(m.moonshine_installed());
+
+        fake_install(&m, english);
+        // Not while `light` is still Moonshine.
+        assert!(!offline(root, false).remove_replaced_moonshine());
+        assert!(m.moonshine_installed());
+
+        assert!(m.remove_replaced_moonshine());
+        assert!(!m.moonshine_installed());
+        let mut left: Vec<String> = std::fs::read_dir(&small)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["notes.txt", VAD_FILE]);
+    }
+
+    #[test]
+    fn a_moonshine_directory_without_our_marker_is_not_deleted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = offline(tmp.path(), true);
+        fake_install(&m, TINYASR_BASE_PACK);
+        fake_install(&m, PackManager::tinyasr_english_pack().unwrap());
+        let theirs = tmp.path().join("small").join(MOONSHINE_DIR);
+        std::fs::create_dir_all(&theirs).unwrap();
+        assert!(!m.remove_replaced_moonshine());
+        assert!(theirs.is_dir());
+    }
+
+    #[test]
+    fn new_installs_skip_moonshine_once_light_is_tinyasr() {
+        let tmp = tempfile::tempdir().unwrap();
+        let has_moonshine = |light| {
+            let m = offline(tmp.path(), light);
+            let small = m.pack("small").unwrap();
+            small.files.iter().any(|f| f.asset == MOONSHINE.asset)
+        };
+        assert!(has_moonshine(false));
+        assert!(!has_moonshine(true));
     }
 }

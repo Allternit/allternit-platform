@@ -15815,6 +15815,7 @@ dependencies = [
  "axum",
  "bzip2 0.4.4",
  "chrono",
+ "flate2",
  "futures 0.3.32",
  "futures-util",
  "libc",
